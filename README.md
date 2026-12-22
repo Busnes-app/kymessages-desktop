@@ -1,18 +1,47 @@
-# KyMessages Desktop
+# Krotri Chat for Linux
 
-Desktop client for [KyMessages](https://github.com/Busnes-app/KyMessages-Native) on Windows, macOS, and Linux, providing encrypted chat, voice and video calls, and screen sharing as part of the [busnes.app](https://busnes.app) suite.
+A native, end-to-end encrypted chat app for Linux desktops and phones. It is written with Qt 6 and
+Kirigami, and one package fits Plasma, GNOME, Plasma Mobile and Phosh.
 
-## Status
+- Channels, direct messages, replies, threads and reactions
+- Encrypted files
+- Device verification by code or recovery key, and safety numbers to compare with people
+- Search that never leaves the device
+- Notifications that never show who wrote or what
+- Local data encrypted, with its key in your desktop's password store
 
-This repository is an early placeholder. The desktop client implementation has not yet been published here.
+## Two builds
 
-In the meantime, KyMessages is available via the web client bundled with the [KyMessages server (`KyMessages-Native`)](https://github.com/Busnes-app/KyMessages-Native).
+| | Krotri Chat | KyMessages |
+| --- | --- | --- |
+| Krotri Account | **not available on Linux yet** | not offered |
+| Your own [KyMessages server](https://github.com/Busnes-app/KyMessages-Native) | second choice on the first page | yes |
+| Build | `KY_BRAND=krotri` (default) | `KY_BRAND=ky` |
+| Demo | yes | yes |
 
-## Related Links
+You sign in to your own server with a password and a second step, or with a pairing code from its web
+app. The address must use https. Krotri Chat refuses `krotri.app` addresses there, so that nobody
+types a Krotri password into the wrong form.
 
-- [KyMessages Server (`Busnes-app/KyMessages-Native`)](https://github.com/Busnes-app/KyMessages-Native)
-- [busnes.app](https://busnes.app)
+The demo needs no account. It runs on sample chats in memory: nothing is sent or saved.
+
+Voice and video calls are not in this app yet. [docs/PARITY.md](docs/PARITY.md) compares it with
+the Android app.
+
+## Build
+
+You need Flatpak, with these from Flathub:
+
+```sh
+flatpak install --user flathub org.kde.Sdk//6.11 org.kde.Platform//6.11 org.flatpak.Builder \
+  org.freedesktop.Sdk.Extension.golang//25.08 org.freedesktop.Sdk.Extension.rust-stable//25.08
+packaging/flatpak/build.sh krotri-chat.flatpak   # KY_BRAND=ky for KyMessages
+flatpak install --user krotri-chat.flatpak
+```
+
+[AGENTS.md](AGENTS.md) has the layout, the test commands and the rules for changes.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The bundled fonts are under the SIL Open Font License, the icons
+(Lucide) under ISC, and vodozemac under Apache 2.0.
