@@ -1,0 +1,10 @@
+[Global]
+IconName=com.kysecurity.chat
+Name=@KY_BRAND_NAME@
+Comment=@KY_BRAND_NAME@
+DesktopEntry=com.kysecurity.chat
+
+[Event/newMessage]
+Name=New messages
+Comment=There are new messages. Never says who wrote or what.
+Action=Popup|Sound

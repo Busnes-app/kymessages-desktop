@@ -1,0 +1,622 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the kymessages package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: kymessages\n"
+"Report-Msgid-Bugs-To: \n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#, kde-format
+msgid "New messages"
+msgstr ""
+
+#, kde-format
+msgid "Open %1 to read them."
+msgstr ""
+
+#, kde-format
+msgid "Open"
+msgstr ""
+
+msgid "You"
+msgstr ""
+
+msgid "Show the thread"
+msgstr ""
+
+msgid "Message deleted"
+msgstr ""
+
+msgid "Waiting for the key to this message…"
+msgstr ""
+
+msgid "This message cannot be read here."
+msgstr ""
+
+msgid "Save %1"
+msgstr ""
+
+msgid "Restored from your key backup: the sender's device could not be checked"
+msgstr ""
+
+msgid "Sent from a device its owner has not verified"
+msgstr ""
+
+msgid "edited"
+msgstr ""
+
+msgid "Message actions"
+msgstr ""
+
+msgid "%2, %1 person"
+msgid_plural "%2, %1 people"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%1 reply"
+msgid_plural "%1 replies"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "No messages yet"
+msgstr ""
+
+msgid "Waiting for the key to this message"
+msgstr ""
+
+msgid "A message this device cannot read"
+msgstr ""
+
+msgid "%1 file"
+msgid_plural "%1 files"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "the user's own last message"
+msgid "You: %1"
+msgstr ""
+
+msgctxt "sender: message"
+msgid "%1: %2"
+msgstr ""
+
+msgid "Chats"
+msgstr ""
+
+msgid "New chat"
+msgstr ""
+
+msgid "%2, %1 unread message"
+msgid_plural "%2, %1 unread messages"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "No chats yet. Use + to start one."
+msgstr ""
+
+msgid "Today"
+msgstr ""
+
+msgid "Reply"
+msgstr ""
+
+msgid "An earlier message"
+msgstr ""
+
+msgid "A message takes up to 10 files."
+msgstr ""
+
+msgid "Back"
+msgstr ""
+
+msgid "Thread"
+msgstr ""
+
+msgid "Verify keys"
+msgstr ""
+
+msgid "Loading…"
+msgstr ""
+
+msgid "Load older messages"
+msgstr ""
+
+msgid ""
+"No messages here yet. Only the people in this chat can read what you write."
+msgstr ""
+
+msgid "Verify this device to read and send encrypted messages."
+msgstr ""
+
+msgid "Verify"
+msgstr ""
+
+msgid "This chat is closed."
+msgstr ""
+
+msgid "Editing your message"
+msgstr ""
+
+msgid "yourself"
+msgstr ""
+
+msgid "Replying to %1"
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Remove %1"
+msgstr ""
+
+msgid "Attach encrypted files"
+msgstr ""
+
+msgid "Sending…"
+msgstr ""
+
+msgid "Encrypted message"
+msgstr ""
+
+msgid "Message"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+msgid "Send"
+msgstr ""
+
+msgid "Save file"
+msgstr ""
+
+msgid "Saved %1"
+msgstr ""
+
+msgid "Remove reaction %1"
+msgstr ""
+
+msgid "React with %1"
+msgstr ""
+
+msgid "Show thread"
+msgstr ""
+
+msgid "Copy text"
+msgstr ""
+
+msgid "Edit"
+msgstr ""
+
+msgid "Delete"
+msgstr ""
+
+msgid "Reactions are not end-to-end encrypted: the server can see them."
+msgstr ""
+
+msgid "Delete message?"
+msgstr ""
+
+msgid "It is deleted for everyone in this chat. This cannot be undone."
+msgstr ""
+
+msgid "This device is verified. %1 message key was restored."
+msgid_plural "This device is verified. %1 message keys were restored."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid ""
+"This demo device is verified. Its keys are thrown away when the demo ends."
+msgstr ""
+
+msgid "This device is verified."
+msgstr ""
+
+msgid "Encryption is not set up for this account yet."
+msgstr ""
+
+msgid ""
+"Your encryption identity changed on another device. Verify this device again."
+msgstr ""
+
+msgid "This device is not verified yet, so it cannot read or send messages."
+msgstr ""
+
+msgid "Checking…"
+msgstr ""
+
+msgid "Device ID: %1"
+msgstr ""
+
+msgid ""
+"The server no longer knew this device, so it was registered again. Some "
+"earlier messages may not be readable here."
+msgstr ""
+
+msgid "Dismiss"
+msgstr ""
+
+msgid "Encryption key changed for %1"
+msgstr ""
+
+msgid ""
+"This happens when someone resets their encryption. It could also be someone "
+"else reading along. Check with them before you accept."
+msgstr ""
+
+msgid "Before: %1"
+msgstr ""
+
+msgid "Now: %1"
+msgstr ""
+
+msgid "Accept new key"
+msgstr ""
+
+msgid ""
+"Save this recovery key now. It is the only way back to your messages if you "
+"lose your devices, and it is not shown again."
+msgstr ""
+
+msgid "Recovery key"
+msgstr ""
+
+msgid "Copy recovery key"
+msgstr ""
+
+msgid "Recovery key copied. Keep it somewhere safe."
+msgstr ""
+
+msgid "I saved my recovery key"
+msgstr ""
+
+#. --- Setting up ---
+msgid "Setting up…"
+msgstr ""
+
+msgid "Set up encryption"
+msgstr ""
+
+msgid "Verify with another device"
+msgstr ""
+
+msgid "Use recovery key"
+msgstr ""
+
+msgid "I lost my devices and my key"
+msgstr ""
+
+msgid "Verifying…"
+msgstr ""
+
+msgid "Verify this device"
+msgstr ""
+
+msgid ""
+"On a device that is already verified, open the encryption settings and "
+"choose to verify another device. Copy the code from there and paste it here."
+msgstr ""
+
+msgid "Verification code"
+msgstr ""
+
+msgid "Continue"
+msgstr ""
+
+msgid "Verify another device"
+msgstr ""
+
+msgid ""
+"Scan this with your other device, or copy the code and paste it there. The "
+"code works for a few minutes."
+msgstr ""
+
+msgid "Device verification QR code"
+msgstr ""
+
+msgid "Copy verification code"
+msgstr ""
+
+msgid "Waiting for the other device…"
+msgstr ""
+
+msgid "Approve only if your other device shows exactly this code:"
+msgstr ""
+
+msgid ""
+"Check that your other device shows exactly this code, and approve there:"
+msgstr ""
+
+msgid "Codes match: approve"
+msgstr ""
+
+msgid "Approved. Your other device is finishing."
+msgstr ""
+
+msgid "Waiting for approval…"
+msgstr ""
+
+msgid "EULA"
+msgstr ""
+
+msgid "Privacy Policy"
+msgstr ""
+
+msgid "Offline. Showing what is on this device."
+msgstr ""
+
+msgid "Demo: sample chats. Nothing is sent or saved."
+msgstr ""
+
+msgid "Exit demo"
+msgstr ""
+
+msgid "Choose a chat to read it here."
+msgstr ""
+
+msgid "Search"
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "Direct message"
+msgstr ""
+
+msgid "Channel"
+msgstr ""
+
+msgid "Channel name"
+msgstr ""
+
+msgid "Topic (optional)"
+msgstr ""
+
+msgid "Private channel"
+msgstr ""
+
+msgid "Only people you add can find it."
+msgstr ""
+
+msgid "Anyone on this server can find and join it."
+msgstr ""
+
+msgid "People"
+msgstr ""
+
+msgid "Find people"
+msgstr ""
+
+msgid "Loading people…"
+msgstr ""
+
+msgid "There is nobody else on this server yet."
+msgstr ""
+
+msgid "Create channel"
+msgstr ""
+
+msgid "Search messages"
+msgstr ""
+
+msgid ""
+"Searches the messages on this device. What you type here never leaves it."
+msgstr ""
+
+msgid "No matching messages."
+msgstr ""
+
+msgid "Account"
+msgstr ""
+
+msgid "Demo, not a real account"
+msgstr ""
+
+msgid "Server"
+msgstr ""
+
+msgid "None: sample chats on this device"
+msgstr ""
+
+msgid "Connection"
+msgstr ""
+
+msgid "Connected"
+msgstr ""
+
+msgid "Offline. The app keeps trying."
+msgstr ""
+
+msgid "User ID"
+msgstr ""
+
+msgid ""
+"This desktop has no password store, so nothing is saved. You will need to "
+"sign in again after you close the app."
+msgstr ""
+
+msgid "Sign out"
+msgstr ""
+
+msgid "Encryption"
+msgstr ""
+
+msgid "Appearance"
+msgstr ""
+
+msgid "System"
+msgstr ""
+
+msgid "Light"
+msgstr ""
+
+msgid "Dark"
+msgstr ""
+
+msgid "Notifications"
+msgstr ""
+
+msgid ""
+"Notifications say only that there are new messages, never who wrote or what."
+msgstr ""
+
+msgid "Keep running after the window closes"
+msgstr ""
+
+msgid "Otherwise you hear about new messages only while the app is open."
+msgstr ""
+
+msgid "Quit %1"
+msgstr ""
+
+msgid "About"
+msgstr ""
+
+msgid "Version %1"
+msgstr ""
+
+msgid ""
+"Open source under the MIT licence. Fonts: Space Grotesk and IBM Plex Mono "
+"(OFL). Icons: Lucide (ISC). Encryption: vodozemac (Apache 2.0)."
+msgstr ""
+
+msgid "Sign out?"
+msgstr ""
+
+msgid ""
+"Your messages and keys are removed from this device. To read earlier "
+"messages after signing in again, you need another verified device or your "
+"recovery key."
+msgstr ""
+
+msgid "Start over with new keys?"
+msgstr ""
+
+msgid ""
+"This makes a new encryption identity. Your earlier messages can no longer be "
+"read, your other devices must be verified again, and everyone you chat with "
+"is told that your key changed."
+msgstr ""
+
+msgid "Start over"
+msgstr ""
+
+msgid "Close"
+msgstr ""
+
+msgid ""
+"This account signs in through your organisation. Pair this device from the "
+"web app instead."
+msgstr ""
+
+msgid "This server uses hosted sign-in, which is not available on Linux yet."
+msgstr ""
+
+msgid "End-to-end encrypted chat"
+msgstr ""
+
+msgid "Krotri Account: not on Linux yet"
+msgstr ""
+
+msgid ""
+"You cannot use your Krotri Account in this app yet. Until then, sign in to "
+"%1 on the web or on Android."
+msgstr ""
+
+msgid "Use a self-hosted server"
+msgstr ""
+
+msgid ""
+"For a KyMessages server that you or your organisation runs. Do not enter "
+"your Krotri password here."
+msgstr ""
+
+msgid "Server address"
+msgstr ""
+
+msgid "Enter a pairing code"
+msgstr ""
+
+msgid "Back to Krotri Account"
+msgstr ""
+
+msgid "Email address"
+msgstr ""
+
+msgid "Username"
+msgstr ""
+
+msgid "Password"
+msgstr ""
+
+msgid "Signing in…"
+msgstr ""
+
+msgid "Sign in"
+msgstr ""
+
+msgid "Change server"
+msgstr ""
+
+msgid "Single-use recovery code"
+msgstr ""
+
+msgid "6-digit authenticator code"
+msgstr ""
+
+msgid "Use an authenticator code instead"
+msgstr ""
+
+msgid "Use a recovery code instead"
+msgstr ""
+
+msgid ""
+"In the web app, open Settings, then Phones & apps, and add a device. Copy "
+"the code shown there."
+msgstr ""
+
+msgid "Pairing code or link"
+msgstr ""
+
+msgid "Pair this device"
+msgstr ""
+
+msgid "Try demo"
+msgstr ""
+
+msgid "Checking keys…"
+msgstr ""
+
+msgid "Nobody else is in this chat."
+msgstr ""
+
+msgid ""
+"No key to compare yet. %1 needs encryption set up, and this device must be "
+"verified."
+msgstr ""
+
+msgid "Safety number"
+msgstr ""
+
+msgid "You verified %1's key."
+msgstr ""
+
+msgid ""
+"Not verified. Compare this number with %1 in person or on a call you trust."
+msgstr ""
+
+msgid "Mark as not verified"
+msgstr ""
+
+msgid "Mark as verified"
+msgstr ""

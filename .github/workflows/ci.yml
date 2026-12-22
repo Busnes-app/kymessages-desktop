@@ -13,7 +13,7 @@ env:
   SERVER: dba9627e9fd6881295014bb84f68a49ac04e4b8d
 jobs:
   core:
-    name: Core
+    name: Core and metadata
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -29,7 +29,35 @@ jobs:
       - run: scripts/check-drift.sh build/server HEAD
       - run: .github/install-sdk.sh
       - run: scripts/test-core.sh
-      - name: Test against the real server
-        run: scripts/sdk.sh scripts/test-server.sh build/server
-      - name: Test the Krotri build against it, over https
-        run: scripts/sdk.sh scripts/test-server.sh build/server --tls
+      - run: mkdir -p build && scripts/sdk.sh scripts/check-metadata.sh
+      - run: scripts/sdk.sh scripts/extract-messages.sh --check
+  app:
+    name: App (${{ matrix.brand }})
+    strategy:
+      fail-fast: false
+      matrix:
+        brand: [krotri, ky]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Busnes-app/KyMessages-Native
+          ref: ${{ env.SERVER }}
+          path: build/server
+          persist-credentials: false
+      - run: .github/install-sdk.sh
+      - run: scripts/build.sh "$BRAND"
+        env:
+          BRAND: ${{ matrix.brand }}
+      # The released Krotri build over https, and the Ky test build over http.
+      - name: Test the core against the real server
+        run: scripts/sdk.sh scripts/test-server.sh build/server ${{ matrix.brand == 'krotri' && '--tls' || '' }}
+      - name: Test the app against the real server
+        if: matrix.brand == 'krotri'
+        run: >-
+          scripts/sdk.sh env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software LC_ALL=C.UTF-8
+          scripts/test-server.sh build/server --tls --run build/krotri/tests/uitest realServer

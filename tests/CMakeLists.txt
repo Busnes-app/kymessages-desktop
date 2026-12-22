@@ -1,0 +1,24 @@
+# The UI over the real core, offscreen. Each case is a test of its own, so ctest -j runs them
+# side by side.
+qt_add_executable(uitest UiTest.cpp Ui.h)
+target_link_libraries(uitest PRIVATE chatui chatuiplugin Qt6::Test Qt6::Widgets)
+file(STRINGS UiTest.cpp cases REGEX "^    void [a-zA-Z]+\\(\\)$")
+foreach(case ${cases})
+  string(REGEX REPLACE "^    void ([a-zA-Z]+)\\(\\)$" "\\1" case "${case}")
+  set(rows "")
+  if(case MATCHES "^(signInPage|everyPageFits)$")
+    set(rows :phone :landscape :tablet :desktop)
+  endif()
+  foreach(row IN LISTS rows ITEMS "")
+    if(rows AND NOT row)
+      continue()
+    endif()
+    add_test(NAME ui.${case}${row} COMMAND uitest ${case}${row})
+    set_tests_properties(ui.${case}${row} PROPERTIES TIMEOUT 120
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LANGUAGE=en;LC_ALL=C.UTF-8;QT_SCALE_FACTOR=1")
+  endforeach()
+endforeach()
+
+qt_add_executable(screenshots Screenshots.cpp Ui.h)
+target_link_libraries(screenshots PRIVATE chatui chatuiplugin Qt6::Test Qt6::Widgets)
+set_target_properties(uitest screenshots PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
