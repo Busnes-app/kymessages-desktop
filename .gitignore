@@ -1,0 +1,7 @@
+/build*/
+/native/*/target/
+/.flatpak-builder/
+/repo/
+*.flatpak
+/.claude/worktrees/
+/packaging/flatpak/.build-*.yaml
