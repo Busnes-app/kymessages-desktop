@@ -466,13 +466,25 @@ func (e *Engine) Sync(room string) error {
 		}
 	}
 	known, missed := e.reconcile(room, before.Messages, seen)
+	var reactions map[string][]api.Reaction
 	if !first {
-		reacted, err := e.reactions(room, before.Messages, seen)
-		known, missed = slices.Concat(reacted, known), errors.Join(missed, err)
+		if reactions, err = e.reactions(room); err != nil {
+			missed = errors.Join(missed, err)
+		}
 	}
 	updates := slices.Concat(fetched, known)
 	err = e.write(room, func(msgs map[string]*Message) (idx, changed bool) {
 		changed = e.merge(msgs, updates)
+		for id, r := range reactions {
+			if m := msgs[id]; m != nil && m.State != Deleted {
+				// On its own, so that nothing else this device learnt meanwhile is undone.
+				now := *m
+				now.Reactions = r
+				if !same(*m, now) {
+					msgs[id], changed = &now, true
+				}
+			}
+		}
 		if len(fetched) == 0 {
 			return false, changed
 		}
@@ -490,24 +502,18 @@ func (e *Engine) Sync(room string) error {
 }
 
 // reactions reads the newest page again for its reactions: a message's state does not name them.
-func (e *Engine) reactions(room string, held []Message, skip map[string]bool) (updates []Message, err error) {
+func (e *Engine) reactions(room string) (map[string][]api.Reaction, error) {
 	page, _, err := e.server.Messages(room, 0, 0, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	now := map[string][]api.Reaction{}
+	out := map[string][]api.Reaction{}
 	for _, w := range page {
-		if w.RoomID == room && !w.Gone() {
-			now[w.ID] = w.Reactions
+		if w.RoomID == room {
+			out[w.ID] = w.Reactions
 		}
 	}
-	for _, m := range held {
-		if r, ok := now[m.ID]; ok && !skip[m.ID] && m.State != Deleted {
-			m.Reactions = r
-			updates = append(updates, m) // merge drops the ones that did not change
-		}
-	}
-	return updates, nil
+	return out, nil
 }
 
 func (e *Engine) reconcile(room string, held []Message, skip map[string]bool) (updates []Message, err error) {
