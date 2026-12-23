@@ -42,7 +42,7 @@ Item {
             synced = page.synced
             if (!follow) list.hold()
             show()
-            if (follow) list.positionViewAtBeginning()
+            if (follow) list.toNewest()
             markRead()
         })
     }
@@ -110,7 +110,7 @@ Item {
             if (id !== root.room.id) { delete drafts[id]; return }
             reset()
             load()
-            list.positionViewAtBeginning()
+            list.toNewest()
         }
         sending = true
         if (editing) Core.call("edit", { room: id, message: editing.id, text: body }, done)
@@ -125,13 +125,13 @@ Item {
     function openThread(id) {
         threadId = Format.rootOf(messages, id)
         show()
-        list.positionViewAtBeginning()
+        list.toNewest()
     }
     function closeThread() {
         threadId = ""
         replyTo = null
         show()
-        list.positionViewAtBeginning()
+        list.toNewest()
     }
     function attach(urls) {
         const paths = files.concat(urls.map(url => Core.localFile(url)).filter(path => path && !files.includes(path)))
@@ -222,22 +222,30 @@ Item {
             height: older.visible ? 72 : 10
             Btn { id: older; objectName: "older"; anchors.centerIn: parent; visible: root.more && !root.threadId; kind: "plain"; text: root.loadingOlder ? i18n("Loading…") : i18n("Load older messages"); busy: root.loadingOlder; onClicked: root.older() }
         }
-        ScrollBar.vertical: Bar { onPressedChanged: if (!pressed) list.newest = list.atYEnd }
+        ScrollBar.vertical: Bar { id: bar; onPressedChanged: { list.held = null; if (!pressed) list.newest = list.atYEnd } }
         // The list grows upwards, so its end is the newest message.
         // Stay on the newest message when the keyboard or the composer takes some of the height.
         property bool newest: true
         onMovementEnded: newest = atYEnd
-        onHeightChanged: if (newest) positionViewAtBeginning()
+        onHeightChanged: if (newest) toNewest()
         // Everyone else keeps their place, where the list alone would push it up for a new message.
         // A new bubble gets its height a moment later, so the place is held for a moment too.
         property Item held: null
         property real place
-        function hold() { held = itemAt(0, contentY + height / 2); place = held ? held.y - contentY : 0; release.restart() }
+        function hold() {
+            release.restart()
+            if (held || bar.pressed) return // the first place counts, not where a half-drawn bubble pushed it
+            held = itemAt(0, contentY + height / 2)
+            place = held ? held.y - contentY : 0
+        }
+        function toNewest() { held = null; positionViewAtBeginning() }
         function keep() { if (held && !moving && Math.abs(held.y - place - contentY) > 0.5) contentY = held.y - place }
         onMovementStarted: held = null
         Connections { target: list.held; function onYChanged() { Qt.callLater(list.keep) } }
         Timer { id: release; interval: 500; onTriggered: list.held = null }
-        onAtYEndChanged: if (atYEnd) { newest = true; root.markRead() }
+        // Halfway through a resize it can seem to be at the end, so look when that is done.
+        onAtYEndChanged: Qt.callLater(arrived)
+        function arrived() { if (atYEnd) { newest = true; root.markRead() } }
         delegate: Bubble {
             width: list.width
             lit: row.id === root.litId
