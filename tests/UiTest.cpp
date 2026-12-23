@@ -280,26 +280,21 @@ private slots:
         QObject* page = ui.wait(QStringLiteral("conversation"));
         QVERIFY(page);
         const QString room = page->property("shownRoom").toString();
-        // Sent past this page, so to it they come from elsewhere. Their sender has read them, so
-        // the page is told that nothing was read yet.
+        // Sent past this page, so to it they come from elsewhere.
         const auto arrive = [&](const QString& text) {
             QJSValue args = ui.engine.newObject();
             args.setProperty(QStringLiteral("room"), room);
             args.setProperty(QStringLiteral("text"), text);
             ui.core.call(QStringLiteral("send"), args);
         };
-        QVariantMap unread = page->property("room").value<QJSValue>().toVariant().toMap();
-        if (unread.isEmpty())
-            unread = page->property("room").toMap();
-        QCOMPARE(unread.value(QStringLiteral("id")).toString(), room);
-        unread[QStringLiteral("last_read_seq")] = 0;
-        page->setProperty("room", unread);
-        for (int i = 1; i <= 40; ++i)
-            arrive(QStringLiteral("message number %1").arg(i));
-        const auto count = [page] { return page->property("messages").value<QJSValue>().property(QStringLiteral("length")).toInt(); };
-        const auto id = [page](int at) { return page->property("messages").value<QJSValue>().property(at).property(QStringLiteral("id")).toString(); };
-        const auto synced = [page] { return page->property("synced").toInt(); };
-        const auto marked = [page] { return page->property("marked").toInt(); };
+        const auto count = [&page] { return page->property("messages").value<QJSValue>().property(QStringLiteral("length")).toInt(); };
+        const auto id = [&page](int at) { return page->property("messages").value<QJSValue>().property(at).property(QStringLiteral("id")).toString(); };
+        const auto synced = [&page] { return page->property("synced").toInt(); };
+        // The core counts a message it sent as fetched only after its next sync, and has no news then.
+        const auto fetched = [&](int all) {
+            return QTest::qWaitFor([&] { QMetaObject::invokeMethod(page, "load"); Ui::settle(); return synced() == all; }, 5000);
+        };
+        const auto marked = [&page] { return page->property("marked").toInt(); };
         QQuickItem* list = ui.find(QStringLiteral("messageList"));
         const auto top = [&](int at) { // of a message in the window, or -1 when it cannot be seen
             const QQuickItem* bubble = ui.find(QStringLiteral("bubble-") + id(at));
@@ -309,49 +304,63 @@ private slots:
         const auto wheel = [&](int steps) {
             for (int i = 0; i < qAbs(steps); ++i)
                 QTest::wheelEvent(ui.window, list->mapToScene({list->width() / 2, list->height() / 2}), {0, steps > 0 ? 120 : -120});
-            Ui::settle(500);
+            Ui::settle(200);
+            return QTest::qWaitFor([&] { return !list->property("moving").toBool(); }, 5000);
         };
+        for (int i = 1; i <= 40; ++i)
+            arrive(QStringLiteral("message number %1").arg(i));
         QTRY_COMPARE_WITH_TIMEOUT(count(), 43, 20000);
+        QVERIFY(fetched(43));
         Ui::settle(200);
         QVERIFY(list->property("contentHeight").toReal() > 2 * list->height());
-        // It followed, and read what it showed.
-        QVERIFY(top(42) >= 0 && top(0) < 0);
-        QTRY_COMPARE(marked(), 43);
-
-        wheel(12);
-        QVERIFY(top(42) < 0);
-        int reading = 42;
-        while (reading > 0 && top(reading) < 0)
-            --reading;
-        QVERIFY(reading > 0);
-        const qreal place = top(reading);
-        arrive(QStringLiteral("a late one"));
-        QTRY_COMPARE(count(), 44);
-        Ui::settle(300);
-        QCOMPARE(synced(), 44);
-        QCOMPARE(marked(), 43); // not seen, so not read
-        QVERIFY(qAbs(top(reading) - place) < 1.5); // and nothing moved
-        ui.window->resize(1280, 600); // nor does a keyboard take the reader away
-        Ui::settle(300);
-        QVERIFY(top(43) < 0);
-        QCOMPARE(marked(), 43);
-        ui.window->resize(1280, 800);
-
-        wheel(-60);
-        QVERIFY(top(43) >= 0);
-        QTRY_COMPARE(marked(), 44);
-        arrive(QStringLiteral("the last one"));
-        QTRY_COMPARE(count(), 45);
-        QTRY_VERIFY(top(44) >= 0);
-        QTRY_COMPARE(marked(), 45);
-
+        QVERIFY(top(42) >= 0 && top(0) < 0); // it followed
         // Opened again, it starts at the newest.
         QVERIFY(ui.click(QStringLiteral("room-product-design")) && ui.click(QStringLiteral("room-general")));
         page = ui.wait(QStringLiteral("conversation"));
-        QTRY_COMPARE(count(), 45);
         list = ui.find(QStringLiteral("messageList"));
-        QTRY_VERIFY(top(44) >= 0);
+        QTRY_COMPARE(count(), 43);
+        QTRY_VERIFY(top(42) >= 0);
         QVERIFY(top(0) < 0);
+
+        // The account sent these, so it has read them. Tell the page that nothing was read yet.
+        ui.engine.evaluate(QStringLiteral("(page => { page.room = Object.assign({}, page.room, { last_read_seq: 0 }) })")).call({ui.engine.newQObject(page)});
+        QQmlEngine::setObjectOwnership(page, QQmlEngine::CppOwnership);
+        QMetaObject::invokeMethod(page, "markRead");
+        QCOMPARE(marked(), 43);
+
+        // Just above the newest message, and far from it.
+        int all = 43;
+        for (const int steps : {1, 12}) {
+            QVERIFY(wheel(steps));
+            QVERIFY(top(all - 1) < 0);
+            int reading = all - 1;
+            while (reading > 0 && top(reading) < 0)
+                --reading;
+            QVERIFY(reading > 0);
+            const qreal place = top(reading);
+            arrive(QStringLiteral("a late one"));
+            ++all;
+            QTRY_COMPARE(count(), all);
+            QVERIFY(fetched(all));
+            Ui::settle(300);
+            QCOMPARE(marked(), 43); // not seen, so not read
+            QVERIFY2(qAbs(top(reading) - place) < 1.5, // and nothing moved
+                qPrintable(QStringLiteral("%1: message %2 went from %3 to %4").arg(steps).arg(reading).arg(place).arg(top(reading))));
+        }
+        ui.window->resize(1280, 600); // nor does a keyboard take the reader away
+        Ui::settle(300);
+        QVERIFY(top(44) < 0);
+        QCOMPARE(marked(), 43);
+        ui.window->resize(1280, 800);
+
+        QVERIFY(wheel(-60));
+        QVERIFY(top(44) >= 0);
+        QTRY_COMPARE(marked(), 45);
+        arrive(QStringLiteral("the last one"));
+        QTRY_COMPARE(count(), 46);
+        QTRY_VERIFY(top(45) >= 0);
+        QVERIFY(fetched(46));
+        QTRY_COMPARE(marked(), 46);
     }
 
     // Enter in a field does no more than its button would.
@@ -395,8 +404,8 @@ private slots:
         const QJSValue done = ui.engine.evaluate(QStringLiteral("(got => (_, failure) => { got.message = failure.message })")).call({got});
         ky_stop();
         ui.core.call(QStringLiteral("rooms"), {}, done);
-        QTRY_VERIFY(!got.property(QStringLiteral("message")).toString().isEmpty());
-        QVERIFY(got.hasProperty(QStringLiteral("message")));
+        QTRY_VERIFY(got.hasProperty(QStringLiteral("message")));
+        QVERIFY(!got.property(QStringLiteral("message")).toString().isEmpty());
     }
 
     void messageActions()
