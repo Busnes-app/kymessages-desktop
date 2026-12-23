@@ -17,6 +17,7 @@ Item {
     property var messages: []
     property bool more: false
     property real synced: 0
+    property real marked: 0 // the newest message this page told the server was read
     property bool loadingOlder: false
     property string threadId
     property string litId
@@ -34,8 +35,8 @@ Item {
             if (id !== root.room.id) return
             if (failure) return root.failed(failure.message)
             const newest = page.messages.length ? page.messages[page.messages.length - 1] : null
-            const known = messages.length ? messages[messages.length - 1].id : ""
-            const follow = !newest || known === "" || list.atYEnd || (newest.id !== known && newest.sender === Core.state.account.id)
+            // Only who reads the newest message is taken to the next; send() goes there itself.
+            const follow = !newest || !messages.length || list.atYEnd
             messages = page.messages
             more = page.more
             synced = page.synced
@@ -71,8 +72,10 @@ Item {
     }
     // Tells the server the messages were read, only while they are on screen.
     function markRead() {
-        if (synced > room.last_read_seq && Window.active && list.atYEnd && !threadId && visible)
-            Core.call("read", { room: room.id, seq: synced })
+        if (synced <= Math.max(room.last_read_seq, marked) || !Window.active || !list.atYEnd || threadId || !visible) return
+        const id = room.id
+        marked = synced
+        Core.call("read", { room: id, seq: synced }, (_, failure) => { if (failure && id === room.id) marked = 0 })
     }
     function jump(id) {
         const at = rowModel.find(id)
@@ -152,6 +155,7 @@ Item {
         if (shownRoom) drafts[shownRoom] = editing ? "" : composer.text
         shownRoom = room.id
         messages = []
+        synced = marked = 0
         rowModel.load([])
         threadId = ""
         reset()
@@ -216,7 +220,8 @@ Item {
             height: older.visible ? 72 : 10
             Btn { id: older; objectName: "older"; anchors.centerIn: parent; visible: root.more && !root.threadId; kind: "plain"; text: root.loadingOlder ? i18n("Loading…") : i18n("Load older messages"); busy: root.loadingOlder; onClicked: root.older() }
         }
-        ScrollBar.vertical: Bar {}
+        ScrollBar.vertical: Bar { onPressedChanged: if (!pressed) list.newest = list.atYEnd }
+        // The list grows upwards, so its end is the newest message.
         // Stay on the newest message when the keyboard or the composer takes some of the height.
         property bool newest: true
         onMovementEnded: newest = atYEnd

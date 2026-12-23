@@ -1,6 +1,8 @@
 #include "RowModel.h"
 #include "Ui.h"
 
+#include "libkychat.h"
+
 #include <QClipboard>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -234,6 +236,167 @@ private slots:
         QVERIFY(ui.shows(QStringLiteral("first line\nsecond <b>line</b>")));
         QTRY_COMPARE(ui.find(QStringLiteral("composer"))->property("text").toString(), QString());
 
+    }
+
+    // Reactions and replies take room under a message only when there are some.
+    void bubblesFitTheirContent()
+    {
+        Ui ui;
+        QVERIFY(ui.click(QStringLiteral("tryDemo")) && ui.click(QStringLiteral("room-general")) && ui.click(QStringLiteral("composer")));
+        ui.type(QStringLiteral("ok"));
+        ui.key(Qt::Key_Return);
+        const QObject* page = ui.wait(QStringLiteral("conversation"));
+        const auto last = [page] { return page->property("messages").value<QJSValue>().toVariant().toList().value(3).toMap(); };
+        QTRY_COMPARE(last().value(QStringLiteral("body")).toString(), QStringLiteral("ok"));
+        const QString id = last().value(QStringLiteral("id")).toString();
+        const QQuickItem* bubble = ui.wait(QStringLiteral("bubble-") + id);
+        QVERIFY(bubble);
+        QVERIFY2(bubble->width() < 110, qPrintable(QString::number(bubble->width())));
+        const QQuickItem* column = bubble->parentItem()->parentItem();
+        const auto chips = [column]() -> QQuickItem* {
+            for (QQuickItem* child : column->childItems()) {
+                if (child->objectName() == QStringLiteral("chips"))
+                    return child;
+            }
+            return nullptr;
+        };
+        QVERIFY(chips() && !chips()->isVisible());
+        const qreal bare = column->height();
+        QJSValue args = ui.engine.newObject();
+        args.setProperty(QStringLiteral("room"), page->property("shownRoom").toString());
+        args.setProperty(QStringLiteral("message"), id);
+        args.setProperty(QStringLiteral("emoji"), QStringLiteral("👍"));
+        args.setProperty(QStringLiteral("on"), true);
+        ui.core.call(QStringLiteral("react"), args);
+        QTRY_VERIFY(chips()->isVisible());
+        QVERIFY(column->height() >= bare + 44);
+    }
+
+    // In a chat longer than the window: read marks and following only at the newest message.
+    void readingALongChat()
+    {
+        Ui ui;
+        QVERIFY(ui.click(QStringLiteral("tryDemo")) && ui.click(QStringLiteral("room-general")));
+        QObject* page = ui.wait(QStringLiteral("conversation"));
+        QVERIFY(page);
+        const QString room = page->property("shownRoom").toString();
+        // Sent past this page, so to it they come from elsewhere. Their sender has read them, so
+        // the page is told that nothing was read yet.
+        const auto arrive = [&](const QString& text) {
+            QJSValue args = ui.engine.newObject();
+            args.setProperty(QStringLiteral("room"), room);
+            args.setProperty(QStringLiteral("text"), text);
+            ui.core.call(QStringLiteral("send"), args);
+        };
+        QVariantMap unread = page->property("room").value<QJSValue>().toVariant().toMap();
+        if (unread.isEmpty())
+            unread = page->property("room").toMap();
+        QCOMPARE(unread.value(QStringLiteral("id")).toString(), room);
+        unread[QStringLiteral("last_read_seq")] = 0;
+        page->setProperty("room", unread);
+        for (int i = 1; i <= 40; ++i)
+            arrive(QStringLiteral("message number %1").arg(i));
+        const auto count = [page] { return page->property("messages").value<QJSValue>().property(QStringLiteral("length")).toInt(); };
+        const auto id = [page](int at) { return page->property("messages").value<QJSValue>().property(at).property(QStringLiteral("id")).toString(); };
+        const auto synced = [page] { return page->property("synced").toInt(); };
+        const auto marked = [page] { return page->property("marked").toInt(); };
+        QQuickItem* list = ui.find(QStringLiteral("messageList"));
+        const auto top = [&](int at) { // of a message in the window, or -1 when it cannot be seen
+            const QQuickItem* bubble = ui.find(QStringLiteral("bubble-") + id(at));
+            const qreal y = bubble ? bubble->mapToItem(list, {0, 0}).y() : -1;
+            return bubble && y >= 0 && y + bubble->height() <= list->height() ? y : -1;
+        };
+        const auto wheel = [&](int steps) {
+            for (int i = 0; i < qAbs(steps); ++i)
+                QTest::wheelEvent(ui.window, list->mapToScene({list->width() / 2, list->height() / 2}), {0, steps > 0 ? 120 : -120});
+            Ui::settle(500);
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(count(), 43, 20000);
+        Ui::settle(200);
+        QVERIFY(list->property("contentHeight").toReal() > 2 * list->height());
+        // It followed, and read what it showed.
+        QVERIFY(top(42) >= 0 && top(0) < 0);
+        QTRY_COMPARE(marked(), 43);
+
+        wheel(12);
+        QVERIFY(top(42) < 0);
+        int reading = 42;
+        while (reading > 0 && top(reading) < 0)
+            --reading;
+        QVERIFY(reading > 0);
+        const qreal place = top(reading);
+        arrive(QStringLiteral("a late one"));
+        QTRY_COMPARE(count(), 44);
+        Ui::settle(300);
+        QCOMPARE(synced(), 44);
+        QCOMPARE(marked(), 43); // not seen, so not read
+        QVERIFY(qAbs(top(reading) - place) < 1.5); // and nothing moved
+        ui.window->resize(1280, 600); // nor does a keyboard take the reader away
+        Ui::settle(300);
+        QVERIFY(top(43) < 0);
+        QCOMPARE(marked(), 43);
+        ui.window->resize(1280, 800);
+
+        wheel(-60);
+        QVERIFY(top(43) >= 0);
+        QTRY_COMPARE(marked(), 44);
+        arrive(QStringLiteral("the last one"));
+        QTRY_COMPARE(count(), 45);
+        QTRY_VERIFY(top(44) >= 0);
+        QTRY_COMPARE(marked(), 45);
+
+        // Opened again, it starts at the newest.
+        QVERIFY(ui.click(QStringLiteral("room-product-design")) && ui.click(QStringLiteral("room-general")));
+        page = ui.wait(QStringLiteral("conversation"));
+        QTRY_COMPARE(count(), 45);
+        list = ui.find(QStringLiteral("messageList"));
+        QTRY_VERIFY(top(44) >= 0);
+        QVERIFY(top(0) < 0);
+    }
+
+    // Enter in a field does no more than its button would.
+    void enterAsksLikeTheButton()
+    {
+        Ui ui;
+        QObject* page = ui.wait(QStringLiteral("signInPage"));
+        QVERIFY(page);
+        const QString kept = QStringLiteral("kept"); // each request clears the error first
+        for (const auto& [step, field] : {std::pair{"server", "server"}, {"password", "password"}, {"code", "code"}, {"pair", "pairing"}}) {
+            page->setProperty("step", QString::fromLatin1(step));
+            QVERIFY(ui.click(QString::fromLatin1(field)));
+            for (const bool busy : {false, true}) {
+                if (busy)
+                    ui.type(QStringLiteral("127.0.0.1:1"));
+                page->setProperty("busy", busy);
+                page->setProperty("error", kept);
+                ui.key(Qt::Key_Return);
+                QVERIFY2(page->property("error").toString() == kept, step);
+                page->setProperty("busy", false);
+            }
+        }
+        page->setProperty("step", KY_BRAND_KROTRI ? QStringLiteral("start") : QStringLiteral("server"));
+        QVERIFY(ui.click(QStringLiteral("tryDemo")) && ui.click(QStringLiteral("nav-search")));
+        ui.type(QStringLiteral("crisp"));
+        ui.key(Qt::Key_Return);
+        QObject* search = ui.wait(QStringLiteral("searchPane"));
+        QTRY_VERIFY(search->property("searched").toBool());
+        Ui::settle(400);
+        search->setProperty("searched", false); // each answer sets it
+        ui.key(Qt::Key_Return);
+        Ui::settle(400);
+        QVERIFY(!search->property("searched").toBool());
+    }
+
+    // A call is answered even when there is no core left to do it.
+    void aStoppedCoreStillAnswers()
+    {
+        Ui ui;
+        QJSValue got = ui.engine.newObject();
+        const QJSValue done = ui.engine.evaluate(QStringLiteral("(got => (_, failure) => { got.message = failure.message })")).call({got});
+        ky_stop();
+        ui.core.call(QStringLiteral("rooms"), {}, done);
+        QTRY_VERIFY(!got.property(QStringLiteral("message")).toString().isEmpty());
+        QVERIFY(got.hasProperty(QStringLiteral("message")));
     }
 
     void messageActions()
