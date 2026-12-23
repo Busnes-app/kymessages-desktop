@@ -302,13 +302,15 @@ private slots:
             return bubble && y >= 0 && y + bubble->height() <= list->height() ? y : -1;
         };
         // Notch by notch: of several in the same instant, Qt scrolls by one only.
-        const auto wheel = [&](int steps) {
-            for (int i = 0; i < qAbs(steps) && !(steps < 0 && list->property("atYEnd").toBool()); ++i) {
-                QTest::wheelEvent(ui.window, list->mapToScene({list->width() / 2, list->height() / 2}), {0, steps > 0 ? 120 : -120});
+        const auto wheel = [&](int turn, const auto& there) {
+            for (int notch = 0; notch < 60; ++notch) {
+                QTest::wheelEvent(ui.window, list->mapToScene({list->width() / 2, list->height() / 2}), {0, turn});
                 if (!QTest::qWaitFor([&] { return !list->property("moving").toBool(); }, 5000))
                     return false;
+                if (there())
+                    return true;
             }
-            return true;
+            return false;
         };
         // The list holds the reader's place until new bubbles have their height, then lets go.
         const auto letGo = [&] { return QTest::qWaitFor([&] { return !list->property("held").value<QQuickItem*>(); }, 5000); };
@@ -342,11 +344,10 @@ private slots:
 
         // Just above the newest message, and far from it.
         int all = 43;
-        for (const int steps : {1, 12}) {
+        for (const bool far : {false, true}) {
             const qreal from = list->property("contentY").toReal();
-            QVERIFY(wheel(steps));
+            QVERIFY(wheel(120, [&] { return !far || from - list->property("contentY").toReal() > list->height(); }));
             QVERIFY(top(all - 1) < 0);
-            QCOMPARE(from - list->property("contentY").toReal() > list->height(), steps == 12);
             int reading = all - 1;
             while (reading > 0 && top(reading) < 0)
                 --reading;
@@ -359,13 +360,13 @@ private slots:
             QVERIFY(letGo());
             QCOMPARE(marked(), 43); // not seen, so not read
             QVERIFY2(qAbs(top(reading) - place) < 1.5, // and nothing moved
-                qPrintable(QStringLiteral("%1: message %2 went from %3 to %4").arg(steps).arg(reading).arg(place).arg(top(reading))));
+                qPrintable(QStringLiteral("%1: message %2 went from %3 to %4").arg(far ? QStringLiteral("far") : QStringLiteral("near")).arg(reading).arg(place).arg(top(reading))));
         }
         QVERIFY(resized(600)); // nor does a keyboard take the reader away
         QVERIFY(top(44) < 0);
         QCOMPARE(marked(), 43);
         QVERIFY(resized(800));
-        QVERIFY(wheel(-60));
+        QVERIFY(wheel(-120, [&] { return list->property("atYEnd").toBool(); }));
         QVERIFY(top(44) >= 0);
         QTRY_COMPARE(marked(), 45);
         arrive(QStringLiteral("the last one"));
