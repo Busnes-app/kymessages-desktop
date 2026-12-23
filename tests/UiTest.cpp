@@ -301,14 +301,18 @@ private slots:
             const qreal y = bubble ? bubble->mapToItem(list, {0, 0}).y() : -1;
             return bubble && y >= 0 && y + bubble->height() <= list->height() ? y : -1;
         };
+        // Notch by notch: of several in the same instant, Qt scrolls by one only.
         const auto wheel = [&](int steps) {
-            for (int i = 0; i < qAbs(steps); ++i)
+            for (int i = 0; i < qAbs(steps) && !(steps < 0 && list->property("atYEnd").toBool()); ++i) {
                 QTest::wheelEvent(ui.window, list->mapToScene({list->width() / 2, list->height() / 2}), {0, steps > 0 ? 120 : -120});
-            return QTest::qWaitFor([&] { return !list->property("moving").toBool(); }, 5000);
+                if (!QTest::qWaitFor([&] { return !list->property("moving").toBool(); }, 5000))
+                    return false;
+            }
+            return true;
         };
         // The list holds the reader's place until new bubbles have their height, then lets go.
         const auto letGo = [&] { return QTest::qWaitFor([&] { return !list->property("held").value<QQuickItem*>(); }, 5000); };
-        // Qt lays the window out later, and drops a scroll that is under way when it does.
+        // Qt lays the window out later.
         const auto resized = [&](int height) {
             const qreal want = list->height() + height - ui.window->height();
             ui.window->resize(1280, height);
@@ -339,8 +343,10 @@ private slots:
         // Just above the newest message, and far from it.
         int all = 43;
         for (const int steps : {1, 12}) {
+            const qreal from = list->property("contentY").toReal();
             QVERIFY(wheel(steps));
             QVERIFY(top(all - 1) < 0);
+            QCOMPARE(from - list->property("contentY").toReal() > list->height(), steps == 12);
             int reading = all - 1;
             while (reading > 0 && top(reading) < 0)
                 --reading;
