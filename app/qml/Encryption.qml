@@ -7,7 +7,9 @@ Column {
     id: root
     spacing: 12
     property var status: ({ state: "", changes: [], fingerprint: "", device_id: "", reregistered: false })
-    property string mode // "", "key", "join", "joined", "offer", "saved"
+    // "", "key", "join", "joined", "offer", "saved" (the new recovery key is on screen) or "left"
+    // (it was, and is gone). Each secret lives no longer than its mode.
+    property string mode
     property string error
     property string notice
     property string recoveryKey
@@ -34,11 +36,24 @@ Column {
     }
     function stop() {
         if (mode === "offer") Core.call("cancelOffer", {}, () => {})
+        if (mode === "joined") Core.call("cancelJoin", {}, () => {})
         mode = code = error = ""
-        offer = null
+    }
+    onModeChanged: {
+        if (mode !== "key") typedKey.text = ""
+        if (mode !== "join") joinText.text = ""
+        if (mode !== "offer") offer = null
+        if (mode !== "saved") recoveryKey = ""
+    }
+    // No secret waits on a page that was left or in a window that was hidden, for whoever opens it next.
+    readonly property bool shown: visible && Window.visibility !== Window.Hidden
+    onShownChanged: {
+        if (shown) return
+        if (mode === "saved") { mode = "left"; notice = "" }
+        else if (mode === "key" || mode === "join" || mode === "offer") stop()
     }
     Component.onCompleted: load()
-    Component.onDestruction: if (mode === "offer") Core.call("cancelOffer", {}, () => {})
+    Component.onDestruction: stop()
     Connections { target: Core; function onEvent(name) { if (name === "crypto") root.load() } }
 
     // The other device answers in its own time.
@@ -124,7 +139,7 @@ Column {
         visible: root.mode === "saved"
         width: parent.width
         spacing: 12
-        Txt { width: parent.width; color: Theme.inkStrong; text: i18n("Save this recovery key now. It is the only way back to your messages if you lose your devices, and it is not shown again.") }
+        Txt { width: parent.width; color: Theme.inkStrong; text: i18n("Save this recovery key now. It is the only way back to your messages if you lose your devices, and it is not shown again. It is hidden when you leave this page.") }
         Rectangle {
             width: parent.width
             height: secret.implicitHeight + 24
@@ -132,10 +147,19 @@ Column {
             color: Theme.panel
             border.width: 1
             border.color: Theme.line
-            TextEdit { id: secret; objectName: "recoveryKey"; x: 12; y: 12; width: parent.width - 24; readOnly: true; selectByMouse: true; text: root.recoveryKey; color: Theme.inkStrong; wrapMode: TextEdit.Wrap; font.family: Theme.mono; font.pixelSize: Math.round(16 * Theme.scale); selectionColor: Theme.accent; selectedTextColor: Theme.onAccent; Accessible.name: i18n("Recovery key") }
+            // Not selectable: a selection is a copy that nothing takes back.
+            Txt { id: secret; objectName: "recoveryKey"; x: 12; y: 12; width: parent.width - 24; text: root.recoveryKey; color: Theme.inkStrong; wrapMode: Text.Wrap; font.family: Theme.mono; px: 16; Accessible.name: i18n("Recovery key") + " " + text }
         }
-        Btn { width: parent.width; kind: "plain"; icon: "copy"; text: i18n("Copy recovery key"); onClicked: { Core.copy(root.recoveryKey); root.notice = i18n("Recovery key copied. Keep it somewhere safe.") } }
-        Btn { objectName: "recoverySaved"; width: parent.width; text: i18n("I saved my recovery key"); onClicked: { root.recoveryKey = ""; root.mode = ""; root.notice = "" } }
+        Btn { objectName: "copyRecoveryKey"; width: parent.width; kind: "plain"; icon: "copy"; text: i18n("Copy recovery key"); onClicked: { Core.copy(root.recoveryKey, true); root.notice = i18n("Recovery key copied. Paste it somewhere safe now: it leaves the clipboard after 2 minutes.") } }
+        Btn { objectName: "recoverySaved"; width: parent.width; text: i18n("I saved my recovery key"); onClicked: { root.mode = ""; root.notice = "" } }
+    }
+    Column {
+        visible: root.mode === "left"
+        width: parent.width
+        spacing: 12
+        Notice { objectName: "recoveryLeft"; width: parent.width; tone: "warning"; text: i18n("Your recovery key was hidden when you left this page, and it cannot be shown again. If you did not save it, start over with new keys now.") }
+        Btn { objectName: "recoverySavedAfterAll"; width: parent.width; text: i18n("I saved my recovery key"); onClicked: root.mode = "" }
+        Btn { objectName: "recoveryNotSaved"; width: parent.width; kind: "danger"; text: i18n("Start over with new keys"); onClicked: root.reset() }
     }
 
     // --- Setting up ---
@@ -161,7 +185,7 @@ Column {
             text: root.busy ? i18n("Verifying…") : i18n("Verify this device")
             busy: root.busy
             enabled: !busy && typedKey.text.trim() !== ""
-            onClicked: root.run("recover", { key: typedKey.text }, end => { typedKey.text = ""; root.mode = ""; root.notice = i18np("This device is verified. %1 message key was restored.", "This device is verified. %1 message keys were restored.", end.restored) })
+            onClicked: { root.run("recover", { key: typedKey.text }, end => { root.mode = ""; root.notice = i18np("This device is verified. %1 message key was restored.", "This device is verified. %1 message keys were restored.", end.restored) }); typedKey.text = "" }
         }
     }
     Column {
@@ -170,7 +194,11 @@ Column {
         spacing: 12
         Txt { width: parent.width; text: i18n("On a device that is already verified, open the encryption settings and choose to verify another device. Copy the code from there and paste it here.") }
         Field { id: joinText; objectName: "joinText"; width: parent.width; mono: true; label: i18n("Verification code") }
-        Btn { objectName: "joinGo"; width: parent.width; text: i18n("Continue"); busy: root.busy; enabled: !busy && joinText.text.trim() !== ""; onClicked: root.run("join", { text: joinText.text }, made => { joinText.text = ""; root.code = made.code; root.mode = "joined" }) }
+        Btn { objectName: "joinGo"; width: parent.width; text: i18n("Continue"); busy: root.busy; enabled: !busy && joinText.text.trim() !== ""; onClicked: { root.run("join", { text: joinText.text }, made => {
+            if (root.mode !== "join") return Core.call("cancelJoin", {}, () => {})
+            root.code = made.code
+            root.mode = "joined"
+        }); joinText.text = "" } }
     }
 
     // --- Verifying another device ---
@@ -181,7 +209,12 @@ Column {
         kind: "plain"
         text: i18n("Verify another device")
         busy: root.busy
-        onClicked: root.run("offer", {}, made => { root.offer = made; root.code = ""; root.mode = "offer" })
+        onClicked: root.run("offer", {}, made => {
+            if (!root.shown) return Core.call("cancelOffer", {}, () => {})
+            root.offer = made
+            root.code = ""
+            root.mode = "offer"
+        })
     }
     Column {
         visible: root.mode === "offer" && root.code === ""
@@ -196,7 +229,7 @@ Column {
             color: "white"
             Prison.Barcode { anchors { fill: parent; margins: 14 } barcodeType: Prison.Barcode.QRCode; content: root.offer?.text ?? ""; Accessible.role: Accessible.Graphic; Accessible.name: i18n("Device verification QR code") }
         }
-        Btn { width: parent.width; kind: "plain"; icon: "copy"; text: i18n("Copy verification code"); onClicked: Core.copy(root.offer.text) }
+        Btn { width: parent.width; kind: "plain"; icon: "copy"; text: i18n("Copy verification code"); onClicked: Core.copy(root.offer.text, true) }
         Txt { width: parent.width; text: i18n("Waiting for the other device…"); color: Theme.muted }
     }
     Column {
@@ -205,8 +238,8 @@ Column {
         spacing: 12
         Txt { width: parent.width; text: root.mode === "offer" ? i18n("Approve only if your other device shows exactly this code:") : i18n("Check that your other device shows exactly this code, and approve there:") }
         Txt { objectName: "sasCode"; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: root.code; px: 28; font.family: Theme.mono; font.weight: Font.Medium; color: Theme.inkStrong }
-        Btn { objectName: "approve"; visible: root.mode === "offer"; width: parent.width; text: i18n("Codes match: approve"); busy: root.busy; onClicked: root.run("approve", { code: root.code }, () => { root.mode = root.code = ""; root.offer = null; root.notice = i18n("Approved. Your other device is finishing.") }) }
+        Btn { objectName: "approve"; visible: root.mode === "offer"; width: parent.width; text: i18n("Codes match: approve"); busy: root.busy; onClicked: root.run("approve", { code: root.code }, () => { root.mode = root.code = ""; root.notice = i18n("Approved. Your other device is finishing.") }) }
         Txt { visible: root.mode === "joined"; width: parent.width; text: i18n("Waiting for approval…"); color: Theme.muted }
     }
-    Btn { visible: root.mode === "key" || root.mode === "join" || root.mode === "joined" || root.mode === "offer"; width: parent.width; kind: "plain"; text: i18n("Cancel"); onClicked: root.stop() }
+    Btn { visible: root.mode === "key" || root.mode === "join" || root.mode === "joined" || root.mode === "offer"; width: parent.width; kind: "plain"; text: i18n("Cancel"); objectName: "cancelCrypto"; onClicked: root.stop() }
 }

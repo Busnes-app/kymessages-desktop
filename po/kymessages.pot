@@ -265,19 +265,31 @@ msgstr ""
 
 msgid ""
 "Save this recovery key now. It is the only way back to your messages if you "
-"lose your devices, and it is not shown again."
+"lose your devices, and it is not shown again. It is hidden when you leave "
+"this page."
 msgstr ""
 
+#. Not selectable: a selection is a copy that nothing takes back.
 msgid "Recovery key"
 msgstr ""
 
 msgid "Copy recovery key"
 msgstr ""
 
-msgid "Recovery key copied. Keep it somewhere safe."
+msgid ""
+"Recovery key copied. Paste it somewhere safe now: it leaves the clipboard "
+"after 2 minutes."
 msgstr ""
 
 msgid "I saved my recovery key"
+msgstr ""
+
+msgid ""
+"Your recovery key was hidden when you left this page, and it cannot be shown "
+"again. If you did not save it, start over with new keys now."
+msgstr ""
+
+msgid "Start over with new keys"
 msgstr ""
 
 #. --- Setting up ---

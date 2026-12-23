@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMetaProperty>
+#include <QMimeData>
 #include <QQuickStyle>
 #include <QSignalSpy>
 #include <QtQml/QQmlExtensionPlugin>
@@ -463,6 +464,117 @@ private slots:
         QCOMPARE(holding(ui, word), QStringList());
         ui.type(word);
         QVERIFY(ui.shows(QStringLiteral("No matching messages.")));
+    }
+
+    // Each secret, and each way its place in the window ends.
+    void secretsEndWithTheirPlace_data()
+    {
+        QTest::addColumn<QString>("step");
+        QTest::addColumn<QString>("field"); // "" for a secret that is shown, not typed
+        QTest::addColumn<QString>("end");
+        const auto add = [](const char* step, const char* field, std::initializer_list<const char*> ends) {
+            for (const char* end : ends)
+                QTest::addRow("%s: %s", step, end) << QString::fromLatin1(step) << QString::fromLatin1(field) << QString::fromLatin1(end);
+        };
+        add("key", "typedKey", {"cancelCrypto", "keyVerify", "nav-chats", "hide"});
+        add("join", "joinText", {"cancelCrypto", "joinGo", "nav-chats", "hide"});
+        add("offer", "", {"cancelCrypto", "nav-chats", "hide"});
+        add("saved", "", {"recoverySaved", "nav-chats", "hide"});
+        add("password", "password", {"changeServer", "signIn"});
+        add("code", "code", {"backToPassword", "verifyCode"});
+        add("pair", "pairing", {"backToServer", "pairGo"});
+    }
+    void secretsEndWithTheirPlace()
+    {
+        QFETCH(QString, step);
+        QFETCH(QString, field);
+        QFETCH(QString, end);
+        const QString word = QStringLiteral("zebra");
+        Ui ui({360, 720});
+        QObject* page = nullptr;
+        const char* mode = "step";
+        const bool signedIn = step == QLatin1String("key") || step == QLatin1String("join") || step == QLatin1String("offer") || step == QLatin1String("saved");
+        if (signedIn) {
+            mode = "mode";
+            QVERIFY(ui.click(QStringLiteral("tryDemo")) && ui.click(QStringLiteral("nav-settings")));
+            page = ui.wait(QStringLiteral("encryption"));
+            QVERIFY(page);
+            if (step == QLatin1String("offer"))
+                page->setProperty("offer", QVariantMap{{QStringLiteral("text"), word}});
+            if (step == QLatin1String("saved"))
+                page->setProperty("recoveryKey", word);
+        } else {
+            page = ui.wait(QStringLiteral("signInPage"));
+            // Nothing listens there, so signing in fails without leaving this machine.
+            QVERIFY(page && page->setProperty("server", QVariantMap{{QStringLiteral("server"), QStringLiteral("https://localhost:1")}}));
+        }
+        page->setProperty(mode, step);
+        if (step == QLatin1String("password")) {
+            QVERIFY(ui.click(QStringLiteral("username")));
+            ui.type(QStringLiteral("someone"));
+        }
+        if (!field.isEmpty()) {
+            QVERIFY(ui.click(field));
+            ui.type(word);
+        }
+        QVERIFY(!holding(ui, word).isEmpty());
+        QCOMPARE(misfits(ui), QStringList());
+
+        if (end == QLatin1String("hide")) {
+            ui.window->hide();
+            Ui::settle();
+            ui.window->show();
+            ui.window->requestActivate();
+        } else {
+            QVERIFY(ui.click(end));
+        }
+        QTRY_VERIFY(!page->property("busy").toBool());
+        Ui::settle();
+        QCOMPARE(holding(ui, word), QStringList());
+        QCOMPARE(misfits(ui), QStringList());
+        if (step == QLatin1String("saved") && end != QLatin1String("recoverySaved")) {
+            QVERIFY(ui.click(QStringLiteral("nav-settings")));
+            QVERIFY(ui.wait(QStringLiteral("recoveryLeft"))); // the user is told what happened
+            QCOMPARE(misfits(ui), QStringList());
+        }
+        if (!field.isEmpty()) { // and undo does not bring it back
+            page->setProperty(mode, step);
+            if (signedIn)
+                QVERIFY(ui.click(QStringLiteral("nav-settings")));
+            page->setProperty(mode, step);
+            QVERIFY(ui.click(field));
+            ui.key(Qt::Key_Z, Qt::ControlModifier);
+            QCOMPARE(holding(ui, word), QStringList());
+        }
+    }
+
+    void copiedSecretsLeaveTheClipboard()
+    {
+        Ui ui;
+        QVERIFY(ui.click(QStringLiteral("tryDemo")) && ui.click(QStringLiteral("nav-settings")));
+        QObject* page = ui.wait(QStringLiteral("encryption"));
+        QVERIFY(page);
+        const QString key = QStringLiteral("zebra key");
+        QClipboard* clipboard = QGuiApplication::clipboard();
+        QVERIFY(ui.core.secretLifetime >= std::chrono::minutes(1)); // time enough to paste it
+        ui.core.secretLifetime = std::chrono::milliseconds(700);
+        const auto copy = [&] {
+            page->setProperty("recoveryKey", key);
+            page->setProperty("mode", QStringLiteral("saved"));
+            return ui.click(QStringLiteral("copyRecoveryKey")) && clipboard->text() == key;
+        };
+        QVERIFY(copy());
+        QCOMPARE(clipboard->mimeData()->data(QStringLiteral("x-kde-passwordManagerHint")), QByteArray("secret"));
+        QTRY_COMPARE(clipboard->text(), QString());
+        // What was copied since stays, from this app or another.
+        QVERIFY(copy());
+        clipboard->setText(QStringLiteral("other"));
+        Ui::settle(900);
+        QCOMPARE(clipboard->text(), QStringLiteral("other"));
+        QVERIFY(copy());
+        ui.core.copy(QStringLiteral("a message"));
+        Ui::settle(900);
+        QCOMPARE(clipboard->text(), QStringLiteral("a message"));
     }
 
     void leavingTheDemo()
