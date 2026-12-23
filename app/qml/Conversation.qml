@@ -40,8 +40,15 @@ Item {
             messages = page.messages
             more = page.more
             synced = page.synced
+            // Everyone else keeps their place, even where the list would push it up for the new message.
+            const held = follow ? null : list.itemAt(0, list.contentY + list.height / 2)
+            const place = held ? held.y - list.contentY : 0
             show()
             if (follow) list.positionViewAtBeginning()
+            else if (held) {
+                list.forceLayout()
+                if (Math.abs(held.y - place - list.contentY) > 0.5) list.contentY = held.y - place
+            }
             markRead()
         })
     }
