@@ -56,6 +56,9 @@ Everything runs in `org.kde.Sdk` 6.11 with its Go and Rust extensions; the host 
   `test-server.sh --tls`, which needs no switch in the app.
 - **Secrets go to the Secret Service or stay in memory.** Never write one to a file or a log. With
   no Secret Service nothing is saved, and the app says so.
+- **A secret on screen ends with its place.** Passwords, codes and recovery keys are cleared when they
+  are sent, cancelled, left, or their window is hidden, and copied with `Core.copy(text, true)`. Add
+  each new one to `ui.secretsEndWithTheirPlace`.
 - **Notifications say only that there are messages.** No sender, chat or text.
 - **There are no calls.** No call control, and no camera or microphone permission. See
   `docs/PARITY.md`. Never ship a call that is not encrypted end to end.
