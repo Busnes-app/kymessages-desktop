@@ -3,6 +3,7 @@ package main
 
 /*
 #include <stdlib.h>
+#include <string.h>
 typedef void (*ky_callback)(void *ctx, long long id, const char *json);
 static inline void ky_invoke(ky_callback cb, void *ctx, long long id, const char *json) { cb(ctx, id, json); }
 */
@@ -29,7 +30,11 @@ func send(id int64, v any) {
 		raw = []byte(`{"error":{"message":"Something went wrong.","code":""}}`)
 	}
 	text := C.CString(string(raw))
-	defer C.free(unsafe.Pointer(text))
+	defer func() { // it may hold a recovery key or a message
+		C.memset(unsafe.Pointer(text), 0, C.size_t(len(raw)))
+		C.free(unsafe.Pointer(text))
+		clear(raw)
+	}()
 	mu.RLock()
 	defer mu.RUnlock()
 	if cb != nil {
