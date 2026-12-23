@@ -8,7 +8,8 @@ First native version for Linux desktops and phones.
 - Encryption set-up, recovery key, device verification by code, safety numbers, and warnings when
   a contact's key changes.
 - Search on the device, and notifications without names or text.
-- Two brands from one source: Krotri Chat (default) and KyMessages.
+- Two apps from one source: Krotri Chat (`com.krotri.chat`, the default) and KyMessages
+  (`com.kysecurity.chat`). They can be installed side by side and share nothing.
 - Both sign in to a self-hosted KyMessages server with a password, a second step or a pairing code.
   In Krotri Chat this is "Use a self-hosted server", which refuses `krotri.app` addresses.
 - The chat list and Settings show which server the account is on.

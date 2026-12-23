@@ -5,7 +5,7 @@
 #include <QQuickStyle>
 #include <QtQml/QQmlExtensionPlugin>
 
-Q_IMPORT_QML_PLUGIN(com_kysecurity_chatPlugin)
+Q_IMPORT_QML_PLUGIN(ChatUiPlugin)
 
 int main(int argc, char* argv[])
 {

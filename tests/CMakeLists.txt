@@ -22,3 +22,13 @@ endforeach()
 qt_add_executable(screenshots Screenshots.cpp Ui.h)
 target_link_libraries(screenshots PRIVATE chatui chatuiplugin Qt6::Test Qt6::Widgets)
 set_target_properties(uitest screenshots PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+
+qt_add_executable(twoapps TwoAppsTest.cpp)
+target_link_libraries(twoapps PRIVATE chatui chatuiplugin Qt6::DBus Qt6::Test)
+target_compile_definitions(twoapps PRIVATE KY_APP="$<TARGET_FILE:chat>")
+set_target_properties(twoapps PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_dependencies(twoapps chat)
+add_test(NAME twoapps COMMAND twoapps)
+set_tests_properties(twoapps PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8")
+add_test(NAME installed COMMAND "${CMAKE_COMMAND}" -DBRAND=${KY_BRAND} "-DBUILD=${CMAKE_BINARY_DIR}" "-DOUT=${CMAKE_BINARY_DIR}/installed"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/installed.cmake")

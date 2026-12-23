@@ -8,10 +8,14 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 brand=${KY_BRAND:-krotri}
 case $brand in krotri | ky) ;; *) echo "KY_BRAND must be krotri or ky" >&2; exit 1 ;; esac
-# Beside the original, for its relative paths. Git ignores it.
-manifest=packaging/flatpak/.build-$brand.yaml
-sed "s/-DKY_BRAND=krotri/-DKY_BRAND=$brand/" packaging/flatpak/com.kysecurity.chat.yaml > "$manifest"
-grep -q -e "-DKY_BRAND=$brand\$" "$manifest"
+# brand.cmake makes the app's manifest. It goes beside its template, for the relative paths; Git
+# ignores it there.
+mkdir -p build
+made=build/flatpak-files-$brand manifest=packaging/flatpak/.build-$brand.yaml
+rm -rf "$made"
+scripts/sdk.sh cmake -DKY_BRAND="$brand" -DKY_BRAND_OUT="$made" -P packaging/brand/brand.cmake
+cp "$made"/*.yaml "$manifest"
+id=$(sed -n 's/^app-id: //p' "$manifest")
 builder=(flatpak-builder)
 if ! command -v flatpak-builder >/dev/null; then
   # Not its default command: that is a wrapper which resets FLATPAK_USER_DIR.
@@ -21,4 +25,5 @@ if ! command -v flatpak-builder >/dev/null; then
 fi
 mkdir -p repo
 "${builder[@]}" --user --force-clean --disable-rofiles-fuse --jobs=6 --repo=repo/"$brand" build/flatpak-"$brand" "$manifest"
-flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo repo/"$brand" "$out" com.kysecurity.chat
+packaging/flatpak/check-app.sh "$brand" build/flatpak-"$brand" repo/"$brand"
+flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo repo/"$brand" "$out" "$id"

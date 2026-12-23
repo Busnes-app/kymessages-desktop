@@ -13,7 +13,7 @@ add_compile_options(-Wall -Wextra -Wshadow -Wnon-virtual-dtor -Woverloaded-virtu
 add_compile_definitions(_GLIBCXX_ASSERTIONS $<$<NOT:$<CONFIG:Debug>>:_FORTIFY_SOURCE=3>)
 add_link_options(-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Svg Widgets Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core DBus Gui Qml Quick QuickControls2 Svg Widgets Test)
 find_package(KF6Kirigami REQUIRED)
 find_package(KF6I18n REQUIRED)
 find_package(KF6DBusAddons REQUIRED)
@@ -23,7 +23,7 @@ qt_policy(SET QTP0004 NEW)
 include(GNUInstallDirs)
 
 include(packaging/brand/brand.cmake)
-message(STATUS "brand: ${KY_BRAND} (${KY_BRAND_NAME})")
+message(STATUS "brand: ${KY_BRAND} (${KY_BRAND_NAME}, ${KY_APP_ID})")
 
 # KY_LOCAL_TEST lets a self-hosted (ky) build reach a test server on this machine over http.
 # The core refuses to compile it into a Krotri build.

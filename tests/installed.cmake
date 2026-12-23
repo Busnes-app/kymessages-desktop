@@ -1,0 +1,25 @@
+# Installs the built app into an empty folder. Every file must carry the app's own name, so KyMessages
+# and Krotri Chat never install the same file.
+#   cmake -DBRAND=<krotri|ky> -DBUILD=<build folder> -DOUT=<folder> -P tests/installed.cmake
+if(BRAND STREQUAL "krotri")
+  set(id com.krotri.chat)
+  set(executable krotri-chat)
+else()
+  set(id com.kysecurity.chat)
+  set(executable kymessages)
+endif()
+file(REMOVE_RECURSE "${OUT}")
+execute_process(COMMAND "${CMAKE_COMMAND}" --install "${BUILD}" --prefix "${OUT}" OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+foreach(file bin/${executable} share/applications/${id}.desktop share/metainfo/${id}.metainfo.xml
+        share/knotifications6/${executable}.notifyrc share/icons/hicolor/scalable/apps/${id}.svg share/icons/hicolor/64x64/apps/${id}.png)
+  if(NOT EXISTS "${OUT}/${file}")
+    message(SEND_ERROR "missing: ${file}")
+  endif()
+endforeach()
+file(GLOB_RECURSE files RELATIVE "${OUT}" "${OUT}/*")
+foreach(file ${files})
+  get_filename_component(name "${file}" NAME)
+  if(NOT name STREQUAL executable AND NOT name MATCHES "^(${id}|${executable})\\.[a-z.]+$")
+    message(SEND_ERROR "not named after the app: ${file}")
+  endif()
+endforeach()

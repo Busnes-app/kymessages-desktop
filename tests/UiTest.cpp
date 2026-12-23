@@ -12,7 +12,7 @@
 #include <QSignalSpy>
 #include <QtQml/QQmlExtensionPlugin>
 
-Q_IMPORT_QML_PLUGIN(com_kysecurity_chatPlugin)
+Q_IMPORT_QML_PLUGIN(ChatUiPlugin)
 
 class UiTest : public QObject
 {

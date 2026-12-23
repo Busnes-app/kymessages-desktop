@@ -10,11 +10,7 @@ import (
 	"github.com/Busnes-app/kymessages-desktop/core/api"
 )
 
-// keyringService is this app's name in the Secret Service. It never changes with the brand.
-const (
-	keyringService = "com.kysecurity.chat"
-	keyringUser    = "account"
-)
+const keyringUser = "account"
 
 // saved is the one secret this app keeps: the session and the key to the account's local files.
 // Token is empty once the session has expired; the local files stay for the next sign-in.
@@ -38,12 +34,13 @@ type Vault interface {
 	Clear() error
 }
 
-// SecretService is the desktop's keyring.
-type SecretService struct{}
+// SecretService is the desktop's keyring. Service is the app's ID, so that KyMessages and Krotri Chat
+// never see each other's secret.
+type SecretService struct{ Service string }
 
 // Load implements Vault.
-func (SecretService) Load() (string, error) {
-	raw, err := keyring.Get(keyringService, keyringUser)
+func (s SecretService) Load() (string, error) {
+	raw, err := keyring.Get(s.Service, keyringUser)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return "", nil
 	}
@@ -51,11 +48,11 @@ func (SecretService) Load() (string, error) {
 }
 
 // Save implements Vault.
-func (SecretService) Save(raw string) error { return keyring.Set(keyringService, keyringUser, raw) }
+func (s SecretService) Save(raw string) error { return keyring.Set(s.Service, keyringUser, raw) }
 
 // Clear implements Vault.
-func (SecretService) Clear() error {
-	if err := keyring.Delete(keyringService, keyringUser); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+func (s SecretService) Clear() error {
+	if err := keyring.Delete(s.Service, keyringUser); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return err
 	}
 	return nil

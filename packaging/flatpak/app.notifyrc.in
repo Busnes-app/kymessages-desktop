@@ -1,8 +1,8 @@
 [Global]
-IconName=com.kysecurity.chat
+IconName=@KY_APP_ID@
 Name=@KY_BRAND_NAME@
 Comment=@KY_BRAND_NAME@
-DesktopEntry=com.kysecurity.chat
+DesktopEntry=@KY_APP_ID@
 
 [Event/newMessage]
 Name=New messages

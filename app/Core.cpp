@@ -20,7 +20,8 @@ Core::Core(const QString& dataDir, QObject* parent)
     s_instance = this;
     m_secretOver.setSingleShot(true);
     connect(&m_secretOver, &QTimer::timeout, this, &Core::dropCopied);
-    const QJsonObject config{{QStringLiteral("app_name"), QStringLiteral(KY_BRAND_NAME)},
+    const QJsonObject config{{QStringLiteral("app_id"), QStringLiteral(KY_APP_ID)},
+                             {QStringLiteral("app_name"), QStringLiteral(KY_BRAND_NAME)},
                              {QStringLiteral("data_dir"), dataDir},
                              {QStringLiteral("device_name"), QSysInfo::machineHostName()}};
     QByteArray json = QJsonDocument(config).toJson(QJsonDocument::Compact);

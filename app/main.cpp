@@ -7,16 +7,14 @@
 #include <KNotification>
 
 #include <QApplication>
-#include <QDir>
 #include <QIcon>
 #include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
-#include <QStandardPaths>
 #include <QtQml/QQmlExtensionPlugin>
 
-Q_IMPORT_QML_PLUGIN(com_kysecurity_chatPlugin)
+Q_IMPORT_QML_PLUGIN(ChatUiPlugin)
 
 namespace {
 
@@ -39,27 +37,24 @@ void activate(const QQmlApplicationEngine& engine)
 
 int main(int argc, char* argv[])
 {
+    // Qt would keep compiled screens and match them by file date. In a Flatpak all files have the same
+    // date, so an update could show old screens. The app's own are compiled into it.
+    qputenv("QML_DISK_CACHE", "aot");
     QApplication app(argc, argv);
-    // Identifiers, the same for every brand. The first two make the D-Bus name com.kysecurity.chat.
-    app.setOrganizationDomain(QStringLiteral("kysecurity.com"));
-    app.setApplicationName(QStringLiteral("chat"));
-    app.setDesktopFileName(QStringLiteral("com.kysecurity.chat"));
+    identify();
     app.setApplicationDisplayName(QStringLiteral(KY_BRAND_NAME));
     app.setApplicationVersion(QStringLiteral(KY_VERSION));
     app.setWindowIcon(QIcon(QStringLiteral(":/brand/appicon.svg")));
     app.setQuitOnLastWindowClosed(false); // Main.qml decides
     KDBusService service(KDBusService::Unique);
 
-    const auto dir = [](QStandardPaths::StandardLocation place) {
-        return QStandardPaths::writableLocation(place) + QStringLiteral("/com.kysecurity.chat");
-    };
-    Core core(dir(QStandardPaths::GenericDataLocation));
-    Theme theme(dir(QStandardPaths::GenericConfigLocation) + QStringLiteral("/settings.ini"));
+    Core core(dataFolder());
+    Theme theme(settingsFile());
 
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QQmlApplicationEngine engine;
     prepareEngine(engine);
-    engine.loadFromModule("com.kysecurity.chat", "Main");
+    engine.loadFromModule("ChatUi", "Main");
     if (engine.rootObjects().isEmpty())
         return 1;
     QObject::connect(&service, &KDBusService::activateRequested, &app, [&engine] { activate(engine); });
@@ -75,10 +70,10 @@ int main(int argc, char* argv[])
         if (name != QLatin1String("newMessages") || shown || (window && window->isActive()))
             return;
         shown = new KNotification(QStringLiteral("newMessage"));
-        shown->setComponentName(QStringLiteral("kymessages"));
+        shown->setComponentName(QStringLiteral(KY_EXECUTABLE));
         shown->setTitle(i18n("New messages"));
         shown->setText(i18n("Open %1 to read them.", QStringLiteral(KY_BRAND_NAME)));
-        shown->setIconName(QStringLiteral("com.kysecurity.chat"));
+        shown->setIconName(QStringLiteral(KY_APP_ID));
         QObject::connect(shown->addDefaultAction(i18n("Open")), &KNotificationAction::activated, &app, [&engine] { activate(engine); });
         shown->sendEvent();
     });

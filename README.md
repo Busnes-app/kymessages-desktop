@@ -18,6 +18,10 @@ Kirigami, and one package fits Plasma, GNOME, Plasma Mobile and Phosh.
 | Your own [KyMessages server](https://github.com/Busnes-app/KyMessages-Native) | second choice on the first page | yes |
 | Build | `KY_BRAND=krotri` (default) | `KY_BRAND=ky` |
 | Demo | yes | yes |
+| App ID | `com.krotri.chat` | `com.kysecurity.chat` |
+| Command | `krotri-chat` | `kymessages` |
+
+They are two apps. You can install both, and neither sees the other's accounts, settings or files.
 
 You sign in to your own server with a password and a second step, or with a pairing code from its web
 app. The address must use https. Krotri Chat refuses `krotri.app` addresses there, so that nobody

@@ -1,11 +1,12 @@
-app-id: com.kysecurity.chat
+# A template: packaging/brand/brand.cmake fills in the app, and build.sh builds it.
+app-id: @KY_APP_ID@
 runtime: org.kde.Platform
 runtime-version: "6.11"
 sdk: org.kde.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.golang
   - org.freedesktop.Sdk.Extension.rust-stable
-command: kymessages
+command: @KY_EXECUTABLE@
 
 finish-args:
   - --socket=wayland
@@ -36,8 +37,7 @@ modules:
       - -DCMAKE_BUILD_TYPE=Release
       - -DKY_OFFLINE=ON
       - -DBUILD_TESTING=OFF # scripts/build.sh runs the tests
-      # krotri (hosted) or ky (self-hosted). build.sh changes this line for KY_BRAND=ky.
-      - -DKY_BRAND=krotri
+      - -DKY_BRAND=@KY_BRAND@
     sources:
       - type: dir
         path: ../..

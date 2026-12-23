@@ -20,8 +20,8 @@ existing protocol and end-to-end encryption, and never changes them.
 | `core/session` | The app without a screen: accounts, sync loop, and every call and event the UI has. |
 | `core/capi` | `session` as a C library; all values are JSON. |
 | `app` | The UI. `Core` (calls and events), `Theme`, `RowModel`, and `qml/`. `Main.qml` picks the layout. |
-| `packaging` | `brand/` (which brand), `flatpak/` (manifest, metadata templates, icons). |
-| `tests` | UI tests over the real core and its demo, and the screenshot tool. |
+| `packaging` | `app-id.json` (the IDs), `brand/` (which brand), `flatpak/` (templates for the manifest and metadata, icons). |
+| `tests` | UI tests over the real core and its demo, the tests that keep the two apps apart, and the screenshot tool. |
 
 ## Commands
 
@@ -33,7 +33,7 @@ Everything runs in `org.kde.Sdk` 6.11 with its Go and Rust extensions; the host 
 | `scripts/test-core.sh` | Builds the Rust library; gofmt, vet and tests, with the race detector, for every build of the core. |
 | `scripts/build.sh krotri`, `scripts/build.sh ky` | Builds the app in `build/<brand>` and runs its UI tests. |
 | `scripts/sdk.sh scripts/test-server.sh <KyMessages-Native>` | Tests the core against a real server on loopback, with throwaway data. `--tls` tests the Krotri build over https. |
-| `scripts/sdk.sh scripts/check-metadata.sh` | Validates the desktop entry and metainfo of both brands. |
+| `scripts/sdk.sh scripts/check-metadata.sh` | Validates the desktop entry, metainfo and manifest of both apps, and their exact names. |
 | `scripts/screenshots.sh <folder>` | Draws every page at 1280x800 and 360x720, light and dark. Look at them after a UI change. |
 | `scripts/check-drift.sh <KyMessages-Native>` | Compares the copied code and vectors with the server's. |
 | `scripts/sdk.sh scripts/extract-messages.sh` | Updates `po/kymessages.pot`. |
@@ -76,9 +76,22 @@ Everything runs in `org.kde.Sdk` 6.11 with its Go and Rust extensions; the host 
 - **What the core returns is the caller's own.** Copy slices and maps that a cache also holds.
 - **Refuse before uploading.** Check everything that would stop a message before its first file leaves.
 - **Names are not proof.** Show the server's display name beside the authenticated user ID.
-- **The brand changes names, icon, default theme and the sign-in page only.** `com.kysecurity.chat`, the
-  binary `kymessages`, the keyring service and the data folder are the same in both. Theme values
-  and brand files are copies from ky-ui.
+- **The two brands are two apps that share nothing.** They can be installed and run side by side.
+  `packaging/app-id.json` is the one place for their IDs; `packaging/brand/brand.cmake` makes the rest
+  from it, and the code uses `KY_APP_ID` and `KY_EXECUTABLE`. Only tests and checks spell the names out,
+  so that a change is noticed. **An ID never changes after the first release:** people would lose their
+  data and updates.
+
+  | | Krotri Chat | KyMessages |
+  | --- | --- | --- |
+  | Flatpak, D-Bus, desktop entry, AppStream, icon, keyring service | `com.krotri.chat` | `com.kysecurity.chat` |
+  | Folder in the data, settings and cache folders | `com.krotri.chat` | `com.kysecurity.chat` |
+  | Executable and notification component | `krotri-chat` | `kymessages` |
+
+  Whatever the app newly keeps, or shows to others on the machine, needs the ID in its name. The tests
+  `twoapps` and `installed`, `scripts/check-metadata.sh` and `packaging/flatpak/check-app.sh` hold this.
+- **Otherwise the brand changes the default theme and the sign-in page only.** Theme values and brand
+  files are copies from ky-ui.
 - **Phones count.** Every page works at 360x720 and 720x360, with 44px targets, no sideways
   scrolling, and nothing that needs hover, a right click or a tray. `ui.everyPageFits` checks it.
 - Texts go through `i18n()`. Update `po/kymessages.pot` with them.
