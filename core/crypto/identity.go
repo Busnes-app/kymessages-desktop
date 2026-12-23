@@ -112,6 +112,7 @@ func (e *Engine) Setup(reset bool) (SetupResult, error) {
 		}
 	}
 
+	defer clear(p.RecoverySecret) // a set-up to resume is read from the store again
 	priv, err := e2eeid.MasterFromSeed(p.MasterSeed)
 	if err != nil {
 		return none, err
@@ -581,6 +582,7 @@ func (e *Engine) FinishJoin(j *Join) (done bool, restored int, err error) {
 		if err != nil {
 			return false, 0, err
 		}
+		defer clear(keys)
 		m, b, err := splitTransfer(keys)
 		if err != nil {
 			return false, 0, err

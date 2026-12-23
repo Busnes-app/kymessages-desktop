@@ -1,6 +1,7 @@
 package crypto_test
 
 import (
+	"bytes"
 	"errors"
 	"strings"
 	"testing"
@@ -319,4 +320,39 @@ func TestStateSurvivesRestartAndCloseEndsIt(t *testing.T) {
 	if _, err := bob.Decrypt("m2", room, "alice", ct); err == nil {
 		t.Error("a replay opened after a restart")
 	}
+}
+
+// watched keeps the state it was given to save, to see what is left in it.
+type watched struct {
+	crypto.MemoryStore
+	setups []*crypto.PendingSetup
+}
+
+func (w *watched) Save(st *crypto.State) error {
+	if st.PendingSetup != nil {
+		w.setups = append(w.setups, st.PendingSetup)
+	}
+	return w.MemoryStore.Save(st)
+}
+
+func TestSetupLeavesNoRecoverySecretInMemory(t *testing.T) {
+	k := memserver.NewKeys()
+	s := &watched{}
+	e, err := crypto.Open("alice", k.As("alice"), s)
+	ok(t, err)
+	ok(t, e.PublishKeys())
+	r, err := e.Setup(false)
+	ok(t, err)
+	if len(s.setups) == 0 {
+		t.Fatal("no set-up was saved")
+	}
+	for _, p := range s.setups {
+		if len(p.RecoverySecret) != 32 || !bytes.Equal(p.RecoverySecret, make([]byte, 32)) {
+			t.Error("the recovery secret stayed in memory")
+		}
+	}
+	// The key that was shown is still the right one.
+	other, _ := device(t, k, "alice")
+	_, err = other.Restore(r.RecoveryKey)
+	ok(t, err)
 }
