@@ -4,7 +4,10 @@
 #include <QJSValue>
 #include <QObject>
 #include <QQmlEngine>
+#include <QTimer>
 #include <QVariantMap>
+
+#include <chrono>
 
 // The Go core (core/capi) for QML: calls go out as JSON, answers and events come back on this
 // object's thread.
@@ -33,7 +36,9 @@ public:
     // {message, code}. Without done, an error is reported as an "error" event.
     Q_INVOKABLE void call(const QString& method, const QJSValue& args = {}, const QJSValue& done = {});
     // Copies text; it leaves the clipboard with the account, unless something else was copied since.
-    Q_INVOKABLE void copy(const QString& text);
+    // A secret leaves after secretLifetime too, and clipboard histories are asked not to keep it.
+    Q_INVOKABLE void copy(const QString& text, bool secret = false);
+    std::chrono::milliseconds secretLifetime = std::chrono::minutes(2);
     Q_INVOKABLE QString localFile(const QUrl& url) const { return url.toLocalFile(); }
 
 signals:
@@ -48,6 +53,7 @@ private:
         bool account; // answered from an account's data
     };
     void receive(qint64 id, const QByteArray& json);
+    void dropCopied();
     void setState(const QVariantMap& state);
     QJSValue parse(const QJsonValue& value) const;
 
@@ -57,4 +63,5 @@ private:
     qint64 m_lastId = 0;
     QHash<qint64, Waiting> m_waiting;
     QString m_copied;
+    QTimer m_secretOver;
 };

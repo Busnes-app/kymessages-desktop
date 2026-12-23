@@ -6,6 +6,7 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMimeData>
 #include <QSysInfo>
 
 Core* Core::s_instance = nullptr;
@@ -15,6 +16,8 @@ Core::Core(const QString& dataDir, QObject* parent)
 {
     Q_ASSERT(!s_instance);
     s_instance = this;
+    m_secretOver.setSingleShot(true);
+    connect(&m_secretOver, &QTimer::timeout, this, &Core::dropCopied);
     const QJsonObject config{{QStringLiteral("app_name"), QStringLiteral(KY_BRAND_NAME)},
                              {QStringLiteral("data_dir"), dataDir},
                              {QStringLiteral("device_name"), QSysInfo::machineHostName()}};
@@ -71,12 +74,30 @@ void Core::call(const QString& method, const QJSValue& args, const QJSValue& don
     if (args.isObject())
         json = QJsonDocument(QJsonObject::fromVariantMap(args.toVariant().toMap())).toJson(QJsonDocument::Compact);
     ky_call(id, name.data(), json.data());
+    json.fill('\0'); // the core has its own copy, and it may hold a password
 }
 
-void Core::copy(const QString& text)
+void Core::copy(const QString& text, bool secret)
 {
     m_copied = text;
-    QGuiApplication::clipboard()->setText(text);
+    auto* data = new QMimeData; // the clipboard owns it
+    data->setText(text);
+    if (secret)
+        data->setData(QStringLiteral("x-kde-passwordManagerHint"), "secret");
+    QGuiApplication::clipboard()->setMimeData(data);
+    if (secret)
+        m_secretOver.start(secretLifetime);
+    else
+        m_secretOver.stop();
+}
+
+void Core::dropCopied()
+{
+    m_secretOver.stop();
+    QClipboard* clipboard = QGuiApplication::clipboard();
+    if (!m_copied.isEmpty() && clipboard->text() == m_copied)
+        clipboard->clear();
+    m_copied.clear();
 }
 
 QJSValue Core::parse(const QJsonValue& value) const
@@ -98,10 +119,7 @@ void Core::setState(const QVariantMap& state)
     m_state = state;
     if (changed) {
         m_waiting.removeIf([](const auto& call) { return call.value().account; });
-        QClipboard* clipboard = QGuiApplication::clipboard();
-        if (!m_copied.isEmpty() && clipboard->text() == m_copied)
-            clipboard->clear();
-        m_copied.clear();
+        dropCopied();
     }
     if (!m_state.value(QStringLiteral("signed_in")).toBool() && m_unread != 0) {
         m_unread = 0;

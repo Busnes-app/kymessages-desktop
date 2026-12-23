@@ -87,11 +87,13 @@ func sentence(s string) string {
 	return s
 }
 
-// Call answers one call from the UI. It blocks; the caller runs it off the UI thread.
+// Call answers one call from the UI. It blocks; the caller runs it off the UI thread. It wipes raw.
 func (a *App) Call(method string, raw []byte) (any, error) {
 	var in args
 	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
+		err := json.Unmarshal(raw, &in)
+		clear(raw) // it may hold a password or a recovery key
+		if err != nil {
 			return nil, fmt.Errorf("bad arguments for %s: %w", method, err)
 		}
 	}
@@ -110,6 +112,11 @@ func (a *App) Call(method string, raw []byte) (any, error) {
 		return a.signIn(in)
 	case "mfa":
 		return nil, a.signInMFA(in)
+	case "cancelSignIn": // the user left the second step: forget the password it kept
+		a.mu.Lock()
+		a.mfa = nil
+		a.mu.Unlock()
+		return nil, nil
 	case "pair":
 		return nil, a.pair(in)
 	}
@@ -453,7 +460,15 @@ func (a *App) cryptoCall(l *account, method string, in args) (any, error) {
 		if in.Code != p.Code {
 			return nil, errors.New("the code changed. Start the verification again")
 		}
-		return changed(nil, e.Approve(o, p))
+		if err := e.Approve(o, p); err != nil {
+			return nil, err
+		}
+		l.mu.Lock()
+		if l.offer == o {
+			l.offer, l.peer = nil, nil
+		}
+		l.mu.Unlock()
+		return changed(nil, nil)
 	case "cancelOffer":
 		o, _ := l.pairing()
 		l.mu.Lock()
@@ -463,6 +478,11 @@ func (a *App) cryptoCall(l *account, method string, in args) (any, error) {
 			return nil, nil
 		}
 		return nil, e.CancelOffer(o.PairingID)
+	case "cancelJoin":
+		l.mu.Lock()
+		l.join = nil
+		l.mu.Unlock()
+		return nil, nil
 	case "join":
 		j, err := e.JoinVerification(in.Text)
 		if err != nil {

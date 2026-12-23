@@ -21,9 +21,8 @@ Item {
             busy = false
             if (failure) {
                 error = failure.message
-                // Ready to be typed over.
                 const field = method === "signIn" ? password : method === "mfa" ? code : null
-                if (field) { field.input.forceActiveFocus(); field.input.selectAll() }
+                if (field) field.input.forceActiveFocus()
             }
             else if (done) done(result)
         })
@@ -44,12 +43,21 @@ Item {
     }
     function signIn() {
         run("signIn", { server: server.server, username: name.text, password: password.text }, answer => {
-            password.text = ""
             if (answer.mfa) {
                 step = "code"
                 code.input.forceActiveFocus()
             }
         })
+        password.text = ""
+    }
+    // A secret is typed again for each try, and does not wait on a page that was left.
+    property string before
+    onStepChanged: {
+        if (step !== "password") password.text = ""
+        if (step !== "code") code.text = ""
+        if (step !== "pair") pairing.text = ""
+        if (before === "code") Core.call("cancelSignIn", {}, () => {})
+        before = step
     }
 
     Component.onCompleted: {
@@ -151,9 +159,9 @@ Item {
                     input.inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                     onAccepted: password.input.forceActiveFocus()
                 }
-                Field { id: password; objectName: "password"; width: parent.width; secret: true; label: i18n("Password"); onAccepted: root.signIn() }
-                Btn { objectName: "signIn"; width: parent.width; text: root.busy ? i18n("Signing in…") : i18n("Sign in"); busy: root.busy; enabled: !busy && name.text !== "" && password.text !== ""; onClicked: root.signIn() }
-                Btn { width: parent.width; kind: "plain"; text: i18n("Change server"); onClicked: { root.error = ""; root.step = "server" } }
+                Field { id: password; objectName: "password"; width: parent.width; secret: true; label: i18n("Password"); onAccepted: if (go.enabled) root.signIn() }
+                Btn { id: go; objectName: "signIn"; width: parent.width; text: root.busy ? i18n("Signing in…") : i18n("Sign in"); busy: root.busy; enabled: !busy && name.text !== "" && password.text !== ""; onClicked: root.signIn() }
+                Btn { objectName: "changeServer"; width: parent.width; kind: "plain"; text: i18n("Change server"); onClicked: { root.error = ""; root.step = "server" } }
             }
             Column {
                 visible: root.step === "code"
@@ -166,7 +174,7 @@ Item {
                     width: parent.width
                     mono: true
                     label: root.recovery ? i18n("Single-use recovery code") : i18n("6-digit authenticator code")
-                    onAccepted: verify.clicked()
+                    onAccepted: if (verify.enabled) verify.clicked()
                 }
                 Btn {
                     id: verify
@@ -175,7 +183,7 @@ Item {
                     text: i18n("Verify")
                     busy: root.busy
                     enabled: !busy && code.text.trim() !== ""
-                    onClicked: root.run("mfa", { code: code.text, recovery: root.recovery })
+                    onClicked: { root.run("mfa", { code: code.text, recovery: root.recovery }); code.text = "" }
                 }
                 Btn {
                     width: parent.width
@@ -183,15 +191,15 @@ Item {
                     text: root.recovery ? i18n("Use an authenticator code instead") : i18n("Use a recovery code instead")
                     onClicked: { root.recovery = !root.recovery; code.text = ""; root.error = "" }
                 }
-                Btn { width: parent.width; kind: "plain"; text: i18n("Back"); onClicked: { root.error = ""; code.text = ""; root.step = "password" } }
+                Btn { objectName: "backToPassword"; width: parent.width; kind: "plain"; text: i18n("Back"); onClicked: { root.error = ""; root.step = "password" } }
             }
             Column {
                 visible: root.step === "pair"
                 width: parent.width
                 spacing: 14
                 Txt { width: parent.width; text: i18n("In the web app, open Settings, then Phones & apps, and add a device. Copy the code shown there.") }
-                Field { id: pairing; objectName: "pairing"; width: parent.width; mono: true; label: i18n("Pairing code or link"); onAccepted: pair.clicked() }
-                Btn { id: pair; width: parent.width; text: i18n("Pair this device"); busy: root.busy; enabled: !busy && pairing.text.trim() !== ""; onClicked: root.run("pair", { code: pairing.text }) }
+                Field { id: pairing; objectName: "pairing"; width: parent.width; mono: true; label: i18n("Pairing code or link"); onAccepted: if (pair.enabled) pair.clicked() }
+                Btn { id: pair; objectName: "pairGo"; width: parent.width; text: i18n("Pair this device"); busy: root.busy; enabled: !busy && pairing.text.trim() !== ""; onClicked: { root.run("pair", { code: pairing.text }); pairing.text = "" } }
                 Btn { objectName: "backToServer"; width: parent.width; kind: "plain"; text: i18n("Back"); onClicked: { root.error = ""; root.step = "server" } }
             }
 

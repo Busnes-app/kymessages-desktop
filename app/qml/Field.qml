@@ -9,7 +9,7 @@ Column {
     property alias placeholder: input.placeholderText
     property alias input: input
     property bool secret: false
-    property bool mono: false
+    property bool mono: false // for codes and keys, which a keyboard must not learn
     signal accepted
     spacing: 6
 
@@ -30,7 +30,7 @@ Column {
         font.pixelSize: Math.round(16 * Theme.scale)
         echoMode: root.secret ? TextInput.Password : TextInput.Normal
         inputMethodHints: root.secret ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
-                        : root.mono ? Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase : Qt.ImhNone
+                        : root.mono ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase : Qt.ImhNone
         Accessible.name: root.label || placeholderText
         Accessible.passwordEdit: root.secret
         onAccepted: root.accepted()
