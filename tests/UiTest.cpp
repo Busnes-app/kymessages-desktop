@@ -352,6 +352,7 @@ private slots:
         QVERIFY(top(44) < 0);
         QCOMPARE(marked(), 43);
         ui.window->resize(1280, 800);
+        Ui::settle(300); // a resize ends a scroll that is under way
 
         QVERIFY(wheel(-60));
         QVERIFY(top(44) >= 0);
