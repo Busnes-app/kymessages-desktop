@@ -59,6 +59,14 @@ Everything runs in `org.kde.Sdk` 6.11 with its Go and Rust extensions; the host 
 - **A secret on screen ends with its place.** Passwords, codes and recovery keys are cleared when they
   are sent, cancelled, left, or their window is hidden, and copied with `Core.copy(text, true)`. Add
   each new one to `ui.secretsEndWithTheirPlace`.
+- **Prove first, then keep it or say it.** The server is not trusted. The engine pins a device, raises a
+  mark or stores a count only from data whose signature it checked, and refused mail leaves no trace.
+  "Verified" needs a signed device list that is not older than one already seen. See
+  `core/crypto/hostile_test.go`.
+- **A failed request loses no work.** `session.step` puts back what it did not finish, and `ky_call`
+  always says whether an answer will come.
+- **Enter does what the button does**, under the same `enabled`. A field's `onAccepted` checks it. Add
+  each new form to `ui.enterAsksLikeTheButton`.
 - **Notifications say only that there are messages.** No sender, chat or text.
 - **There are no calls.** No call control, and no camera or microphone permission. See
   `docs/PARITY.md`. Never ship a call that is not encrypted end to end.
