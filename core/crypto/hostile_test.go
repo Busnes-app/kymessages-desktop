@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Busnes-app/kymessages-desktop/core/crypto"
@@ -102,7 +103,7 @@ func TestForgedMailLeavesNothingBehind(t *testing.T) {
 		alice, _ := verified(t, k, "alice")
 		bob, _ := verified(t, k, "bob")
 		m := forge(t, "alice", alice.DeviceID()).mail(t, k, "alice", bob)
-		m.Content = m.Content[:len(m.Content)-12] + `AAAAAAAAAA"}`
+		m.Content = strings.Replace(m.Content, `"body":"`, `"body":"AAAA`, 1)
 		deliver(k, bob, m)
 		receive(t, bob, 0)
 		fromAlice(t, alice, bob)
