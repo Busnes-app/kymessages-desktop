@@ -361,11 +361,11 @@ private slots:
             QCOMPARE(marked(), 43); // not seen, so not read
             QVERIFY2(qAbs(top(reading) - place) < 1.5, // and nothing moved
                 qPrintable(QStringLiteral("%1: message %2 went from %3 to %4").arg(far ? QStringLiteral("far") : QStringLiteral("near")).arg(reading).arg(place).arg(top(reading))));
+            QVERIFY(resized(600)); // nor does a keyboard take the reader away
+            QVERIFY(top(all - 1) < 0);
+            QCOMPARE(marked(), 43);
+            QVERIFY(resized(800));
         }
-        QVERIFY(resized(600)); // nor does a keyboard take the reader away
-        QVERIFY(top(44) < 0);
-        QCOMPARE(marked(), 43);
-        QVERIFY(resized(800));
         QVERIFY(wheel(-120, [&] { return list->property("atYEnd").toBool(); }));
         QVERIFY(top(44) >= 0);
         QTRY_COMPARE(marked(), 45);
