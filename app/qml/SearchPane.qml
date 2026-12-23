@@ -5,6 +5,7 @@ import "format.js" as Format
 // Search in the messages held on this device.
 Item {
     id: root
+    objectName: "searchPane"
     signal opened(string room, string message)
     signal failed(string text)
     property bool searched: false
@@ -20,7 +21,7 @@ Item {
         }
         Core.call("search", { query: text }, (found, failure) => {
             if (asked !== text) return // a newer search is under way
-            if (failure) return root.failed(failure.message)
+            if (failure) { asked = ""; return root.failed(failure.message) }
             hits.load(found.map(h => ({ id: h.message.id, room_name: h.room_name, message: h.message })))
             searched = true
         })
@@ -34,7 +35,7 @@ Item {
         width: parent.width - 32
         spacing: 12
         Txt { text: i18n("Search"); px: 22; font.weight: Font.Bold; color: Theme.inkStrong; Accessible.role: Accessible.Heading }
-        Field { id: query; objectName: "query"; width: parent.width; placeholder: i18n("Search messages"); onAccepted: root.run(); input.onTextChanged: wait.restart() }
+        Field { id: query; objectName: "query"; width: parent.width; placeholder: i18n("Search messages"); onAccepted: if (wait.running || text.trim() !== root.asked) { wait.stop(); root.run() } input.onTextChanged: wait.restart() }
         Txt { width: parent.width; px: 13; color: Theme.muted; text: i18n("Searches the messages on this device. What you type here never leaves it.") }
     }
     Timer { id: wait; interval: 250; onTriggered: root.run() }

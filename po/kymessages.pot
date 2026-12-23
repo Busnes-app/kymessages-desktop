@@ -16,6 +16,12 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#. the core has its own copy, and it may hold a password
+#. nobody else will answer
+#, kde-format
+msgid "The app stopped working. Close it and open it again."
+msgstr ""
+
 #, kde-format
 msgid "New messages"
 msgstr ""

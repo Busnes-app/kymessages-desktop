@@ -5,6 +5,7 @@ import QtQuick.Controls
 // on Linux yet, and offers the user's own server second. The self-hosted build starts there.
 Item {
     id: root
+    objectName: "signInPage"
     readonly property bool hosted: Core.state.hosted
     // "start" (hosted build only), "server", "password", "code" (second step) or "pair"
     property string step: hosted ? "start" : "server"
@@ -140,9 +141,9 @@ Item {
                     label: i18n("Server address")
                     placeholder: "chat.example.com"
                     input.inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
-                    onAccepted: root.check()
+                    onAccepted: if (next.enabled) root.check()
                 }
-                Btn { objectName: "continue"; width: parent.width; text: i18n("Continue"); busy: root.busy; enabled: !busy && address.text.trim() !== ""; onClicked: root.check() }
+                Btn { id: next; objectName: "continue"; width: parent.width; text: i18n("Continue"); busy: root.busy; enabled: !busy && address.text.trim() !== ""; onClicked: root.check() }
                 Btn { objectName: "usePairing"; width: parent.width; kind: "plain"; text: i18n("Enter a pairing code"); onClicked: { root.error = ""; root.step = "pair" } }
                 Btn { objectName: "backToStart"; visible: root.hosted; width: parent.width; kind: "plain"; text: i18n("Back to Krotri Account"); onClicked: { root.error = ""; root.step = "start" } }
             }

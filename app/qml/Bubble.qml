@@ -40,6 +40,7 @@ Item {
             Avatar { visible: !root.row.mine && root.width >= 480; opacity: root.row.head ? 1 : 0; name: root.row.sender_name; size: 34 }
             Rectangle {
                 id: bubble
+                objectName: "bubble-" + root.row.id
                 readonly property real most: Math.min(560, column.width - 50 - (root.row.mine || root.width < 480 ? 0 : 40))
                 width: Math.min(most, Math.max(inner.wanted + 24, 72))
                 height: inner.implicitHeight + 16
@@ -52,7 +53,7 @@ Item {
                     id: inner
                     readonly property real room: bubble.most - 24
                     readonly property real wanted: Math.min(room, Math.max(who.visible ? who.implicitWidth : 0, quote.visible ? 220 : 0, body.visible ? body.wanted : 0,
-                        files.visible ? 260 : 0, note.visible ? note.implicitWidth : 0, foot.implicitWidth, chips.visible ? chips.children.length * 52 : 0))
+                        files.visible ? 260 : 0, note.visible ? note.implicitWidth : 0, foot.implicitWidth))
                     x: 12
                     y: 8
                     width: bubble.width - 24
@@ -168,7 +169,8 @@ Item {
         }
         Flow {
             id: chips
-            visible: children.length > 1 || root.row.replies > 0
+            objectName: "chips"
+            visible: (root.row.reactions?.length ?? 0) > 0 || root.row.replies > 0
             anchors.right: root.row.mine ? parent.right : undefined
             anchors.rightMargin: 50
             x: root.row.mine || root.width < 480 ? 0 : 40

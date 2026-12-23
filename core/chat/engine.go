@@ -465,8 +465,13 @@ func (e *Engine) Sync(room string) error {
 			cursor = last
 		}
 	}
-	updates := slices.Concat(fetched, e.reconcile(room, before.Messages, seen))
-	return e.write(room, func(msgs map[string]*Message) (idx, changed bool) {
+	known, missed := e.reconcile(room, before.Messages, seen)
+	if !first {
+		reacted, err := e.reactions(room, before.Messages, seen)
+		known, missed = slices.Concat(reacted, known), errors.Join(missed, err)
+	}
+	updates := slices.Concat(fetched, known)
+	err = e.write(room, func(msgs map[string]*Message) (idx, changed bool) {
 		changed = e.merge(msgs, updates)
 		if len(fetched) == 0 {
 			return false, changed
@@ -481,9 +486,31 @@ func (e *Engine) Sync(room string) error {
 		e.idx.Synced[room] = max(e.idx.Synced[room], high)
 		return true, changed
 	})
+	return errors.Join(err, missed) // what did arrive is kept, and the caller asks again for the rest
 }
 
-func (e *Engine) reconcile(room string, held []Message, skip map[string]bool) (updates []Message) {
+// reactions reads the newest page again for its reactions: a message's state does not name them.
+func (e *Engine) reactions(room string, held []Message, skip map[string]bool) (updates []Message, err error) {
+	page, _, err := e.server.Messages(room, 0, 0, pageSize)
+	if err != nil {
+		return nil, err
+	}
+	now := map[string][]api.Reaction{}
+	for _, w := range page {
+		if w.RoomID == room && !w.Gone() {
+			now[w.ID] = w.Reactions
+		}
+	}
+	for _, m := range held {
+		if r, ok := now[m.ID]; ok && !skip[m.ID] && m.State != Deleted {
+			m.Reactions = r
+			updates = append(updates, m) // merge drops the ones that did not change
+		}
+	}
+	return updates, nil
+}
+
+func (e *Engine) reconcile(room string, held []Message, skip map[string]bool) (updates []Message, err error) {
 	var check []Message
 	for _, m := range slices.Backward(held) {
 		if m.State != Deleted && !skip[m.ID] {
@@ -502,18 +529,20 @@ func (e *Engine) reconcile(room string, held []Message, skip map[string]bool) (u
 		}
 	}
 	if len(check) == 0 {
-		return nil
+		return nil, nil
 	}
 	states, err := e.states(check)
 	if err != nil {
-		return nil // the next sync asks again
+		return nil, err
 	}
 	for _, m := range check {
-		if u, ok := e.refresh(m, states); ok {
+		u, ok, rerr := e.refresh(m, states)
+		if ok {
 			updates = append(updates, u)
 		}
+		err = errors.Join(err, rerr)
 	}
-	return updates
+	return updates, err
 }
 
 func (e *Engine) states(msgs []Message) (map[string]api.MessageState, error) {
@@ -532,18 +561,24 @@ func (e *Engine) states(msgs []Message) (map[string]api.MessageState, error) {
 	return out, nil
 }
 
-// refresh compares a held message with its state on the server.
-func (e *Engine) refresh(m Message, states map[string]api.MessageState) (Message, bool) {
+// refresh compares a held message with its state on the server. It fails only when the server
+// could not be asked for the edited text.
+func (e *Engine) refresh(m Message, states map[string]api.MessageState) (now Message, changed bool, err error) {
 	s, known := states[m.ID]
 	if !known || s.Deleted || s.RoomID != m.RoomID {
-		return tombstone(m), true
+		return tombstone(m), true, nil
 	}
 	if s.EditedAt != m.Edited {
-		if w, err := e.server.Message(m.RoomID, m.ID); err == nil && w.ID == m.ID && w.RoomID == m.RoomID {
-			return e.open(m.RoomID, w), true
+		w, err := e.server.Message(m.RoomID, m.ID)
+		var refused *api.Error
+		if err != nil && !errors.As(err, &refused) {
+			return m, false, err
+		}
+		if err == nil && w.ID == m.ID && w.RoomID == m.RoomID {
+			return e.open(m.RoomID, w), true, nil
 		}
 	}
-	return m, false
+	return m, false, nil
 }
 
 func tombstone(m Message) Message {
@@ -1003,7 +1038,7 @@ func (e *Engine) Search(query string, limit int) ([]Hit, error) {
 	}
 	kept := hits[:0]
 	for _, h := range hits {
-		if u, stale := e.refresh(h.Message, states); stale {
+		if u, stale, _ := e.refresh(h.Message, states); stale {
 			if err := e.write(u.RoomID, func(msgs map[string]*Message) (bool, bool) { return false, e.merge(msgs, []Message{u}) }); err != nil {
 				return nil, err
 			}

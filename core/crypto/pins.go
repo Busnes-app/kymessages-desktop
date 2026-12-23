@@ -256,8 +256,9 @@ func (e *Engine) writePins(id *Identity, priv *hybridsig.PrivateKey, counter int
 		return 0, err
 	}
 	got, err := e.server.PutPins(id.Version, counter, b64(sealed), b64(sig))
-	if err == nil && got < next {
-		err = identityErr("The server stored the verified contacts at an older count.")
+	if err == nil && got != next {
+		// The answer is not signed: a higher count kept as this device's mark would refuse every real set.
+		err = identityErr("The server stored the verified contacts at another count.")
 	}
 	return got, err
 }

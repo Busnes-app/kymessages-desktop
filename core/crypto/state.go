@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"encoding/base64"
+	"maps"
 	"strconv"
 
 	"github.com/Busnes-app/ky-primitives/hybridsig"
@@ -124,6 +125,15 @@ func (s *State) init() {
 	mk(&s.Pins)
 	mk(&s.PinsMarks)
 	s.Trust.init()
+}
+
+// forMail is a copy for opening one mail: what openMail changes is its own, the rest is shared.
+// The maps' values are replaced, never written to.
+func (s *State) forMail() *State {
+	c := *s
+	c.Olm, c.Inbound, c.Covers = maps.Clone(s.Olm), maps.Clone(s.Inbound), maps.Clone(s.Covers)
+	c.BackupQueue, c.DevicePins = maps.Clone(s.BackupQueue), maps.Clone(s.DevicePins)
+	return &c
 }
 
 // Store keeps one account's State. Every implementation encrypts it at rest or never writes it.

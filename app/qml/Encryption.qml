@@ -6,7 +6,7 @@ import org.kde.prison as Prison
 Column {
     id: root
     spacing: 12
-    property var status: ({ state: "", changes: [], fingerprint: "", device_id: "", reregistered: false })
+    property var status: ({ state: "", changes: [], fingerprint: "", device_id: "", problem: "", reregistered: false })
     // "", "key", "join", "joined", "offer", "saved" (the new recovery key is on screen) or "left"
     // (it was, and is gone). Each secret lives no longer than its mode.
     property string mode
@@ -99,6 +99,7 @@ Column {
         wrapMode: Text.WrapAnywhere
     }
     Notice { objectName: "cryptoError"; width: parent.width; visible: root.error !== ""; tone: "danger"; text: root.error }
+    Notice { objectName: "cryptoProblem"; width: parent.width; visible: !!root.status.problem; tone: "danger"; text: root.status.problem ?? "" }
     Notice { objectName: "cryptoNotice"; width: parent.width; visible: root.notice !== ""; icon: "check"; text: root.notice }
     Notice {
         width: parent.width

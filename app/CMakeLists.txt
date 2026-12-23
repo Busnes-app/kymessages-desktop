@@ -25,7 +25,7 @@ qt_add_resources(chatui brand PREFIX "/brand" FILES ${app_icon})
 target_compile_definitions(chatui PUBLIC
   KY_BRAND_KROTRI=${KY_BRAND_KROTRI} KY_BRAND_NAME="${KY_BRAND_NAME}" KY_BRAND_OPERATOR_LINE="${KY_BRAND_OPERATOR_LINE}"
   KY_BRAND_EULA_URL="${KY_BRAND_EULA_URL}" KY_BRAND_PRIVACY_URL="${KY_BRAND_PRIVACY_URL}" KY_VERSION="${KY_VERSION}")
-target_include_directories(chatui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/theme" SYSTEM PRIVATE "${KY_CORE_DIR}")
+target_include_directories(chatui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/theme" SYSTEM PUBLIC "${KY_CORE_DIR}")
 add_dependencies(chatui kycore)
 target_link_libraries(chatui PUBLIC Qt6::Quick Qt6::QuickControls2 Qt6::Svg KF6::I18n KF6::I18nQml KF6::Kirigami
   "${KY_CORE_DIR}/libkychat.a" "${KY_CRYPTO_LIB}" ${CMAKE_DL_LIBS} m)

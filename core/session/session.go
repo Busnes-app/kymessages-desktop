@@ -433,8 +433,11 @@ func (a *App) endIfRejected(l *account) (ended bool) {
 
 const pollEvery = 60 * time.Second
 
+// retryFirst is the wait after a failure, doubled up to pollEvery while it lasts. Tests shorten it.
+var retryFirst = 5 * time.Second
+
 // loop keeps the account in step: it syncs when the server says something changed, and once a
-// minute in case it did not.
+// minute in case it did not. After a failure it tries what is left again sooner.
 func (a *App) loop(ctx context.Context, l *account) {
 	defer close(l.done)
 	all := func(w *work) { w.mail, w.rooms = true, true }
@@ -446,6 +449,8 @@ func (a *App) loop(ctx context.Context, l *account) {
 	said := "" // the last error shown, so that a lasting one is not shown again and again
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
+	wait := retryFirst
+	var again <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -453,9 +458,15 @@ func (a *App) loop(ctx context.Context, l *account) {
 		case <-tick.C:
 			l.add(all)
 			continue
+		case <-again:
 		case <-l.wake:
 		}
 		err := a.step(ctx, l, &published)
+		if err == nil {
+			again, wait = nil, retryFirst
+		} else {
+			again, wait = time.After(wait), min(2*wait, pollEvery)
+		}
 		if ctx.Err() != nil || a.endIfRejected(l) {
 			return
 		}
@@ -513,22 +524,31 @@ func (l *account) listen(ctx context.Context, all func(*work)) {
 	}
 }
 
-// step does the work collected since the last one.
-func (a *App) step(ctx context.Context, l *account, published *bool) error {
-	l.work.mu.Lock()
-	keys := l.work.keys
-	l.work.keys = false
-	mail, rooms, dirty, open := l.work.mail, l.work.rooms, l.work.room, l.work.open
-	l.work.mail, l.work.rooms, l.work.room = false, false, map[string]bool{}
-	l.work.mu.Unlock()
+// take empties the work, except for the room on screen, and returns it.
+func (l *account) take() (mail, keys, rooms bool, dirty map[string]bool, open string) {
+	w := &l.work
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	mail, keys, rooms, dirty, open = w.mail, w.keys, w.rooms, w.room, w.open
+	w.mail, w.keys, w.rooms, w.room = false, false, false, map[string]bool{}
+	return mail, keys, rooms, dirty, open
+}
+
+// step does the work collected since the last one. What it could not do goes back for the next,
+// without waking the loop.
+func (a *App) step(ctx context.Context, l *account, published *bool) (err error) {
+	mail, keys, rooms, dirty, open := l.take()
+	defer func() {
+		w := &l.work
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.mail, w.keys, w.rooms = w.mail || mail, w.keys || keys, w.rooms || rooms
+		for id := range dirty {
+			w.room[id] = true
+		}
+	}()
 	if !*published {
 		if err := l.crypto.PublishKeys(); err != nil {
-			l.add(func(w *work) { w.mail, w.rooms = w.mail || mail, w.rooms || rooms })
-			// Wait before asking again: add has just woken the loop.
-			select {
-			case <-ctx.Done():
-			case <-time.After(5 * time.Second):
-			}
 			return err
 		}
 		*published = true
@@ -539,19 +559,23 @@ func (a *App) step(ctx context.Context, l *account, published *bool) error {
 		}
 		a.emitFor(l, "crypto", nil)
 	}
-	var err error
 	if mail {
 		err = l.chat.Receive()
+		mail = err != nil
 	}
 	if keys {
-		err = errors.Join(err, l.chat.Retry())
+		rerr := l.chat.Retry()
+		keys = rerr != nil
+		err = errors.Join(err, rerr)
 	}
 	if rooms {
 		if serr := l.chat.SyncRooms(); serr != nil {
 			return errors.Join(err, serr)
 		}
+		rooms = false
 		if len(l.chat.Users()) == 0 {
 			_, uerr := l.chat.SyncUsers()
+			rooms = uerr != nil
 			err = errors.Join(err, uerr)
 		}
 		for _, id := range l.chat.Behind() {
@@ -567,11 +591,14 @@ func (a *App) step(ctx context.Context, l *account, published *bool) error {
 		}
 		serr := l.chat.Sync(id)
 		var refused *api.Error
-		if errors.As(serr, &refused) && refused.Status == 404 {
-			continue // the room went away meanwhile
+		var net *api.NetworkError
+		if serr == nil || (errors.As(serr, &refused) && refused.Status == 404) { // the room went away meanwhile
+			delete(dirty, id)
+			continue
 		}
-		if serr != nil {
-			return errors.Join(err, serr)
+		err = errors.Join(err, serr)
+		if errors.As(serr, &net) {
+			return err
 		}
 	}
 	a.notify(l)

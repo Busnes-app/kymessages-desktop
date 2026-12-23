@@ -2,6 +2,8 @@
 
 #include "libkychat.h"
 
+#include <KLocalizedString>
+
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -73,8 +75,12 @@ void Core::call(const QString& method, const QJSValue& args, const QJSValue& don
     QByteArray json = "{}";
     if (args.isObject())
         json = QJsonDocument(QJsonObject::fromVariantMap(args.toVariant().toMap())).toJson(QJsonDocument::Compact);
-    ky_call(id, name.data(), json.data());
+    const bool running = ky_call(id, name.data(), json.data()) == 0;
     json.fill('\0'); // the core has its own copy, and it may hold a password
+    if (!running) { // nobody else will answer
+        const QJsonObject error{{QStringLiteral("message"), i18n("The app stopped working. Close it and open it again.")}, {QStringLiteral("code"), QString()}};
+        QMetaObject::invokeMethod(this, [this, id, text = QJsonDocument(QJsonObject{{QStringLiteral("error"), error}}).toJson()] { receive(id, text); }, Qt::QueuedConnection);
+    }
 }
 
 void Core::copy(const QString& text, bool secret)
