@@ -40,15 +40,9 @@ Item {
             messages = page.messages
             more = page.more
             synced = page.synced
-            // Everyone else keeps their place, even where the list would push it up for the new message.
-            const held = follow ? null : list.itemAt(0, list.contentY + list.height / 2)
-            const place = held ? held.y - list.contentY : 0
+            if (!follow) list.hold()
             show()
             if (follow) list.positionViewAtBeginning()
-            else if (held) {
-                list.forceLayout()
-                if (Math.abs(held.y - place - list.contentY) > 0.5) list.contentY = held.y - place
-            }
             markRead()
         })
     }
@@ -88,6 +82,7 @@ Item {
         const at = rowModel.find(id)
         if (at < 0) return false
         list.newest = false
+        list.held = null
         list.positionViewAtIndex(at, ListView.Center)
         litId = id
         unlight.restart()
@@ -233,6 +228,15 @@ Item {
         property bool newest: true
         onMovementEnded: newest = atYEnd
         onHeightChanged: if (newest) positionViewAtBeginning()
+        // Everyone else keeps their place, where the list alone would push it up for a new message.
+        // A new bubble gets its height a moment later, so the place is held for a moment too.
+        property Item held: null
+        property real place
+        function hold() { held = itemAt(0, contentY + height / 2); place = held ? held.y - contentY : 0; release.restart() }
+        function keep() { if (held && !moving && Math.abs(held.y - place - contentY) > 0.5) contentY = held.y - place }
+        onMovementStarted: held = null
+        Connections { target: list.held; function onYChanged() { Qt.callLater(list.keep) } }
+        Timer { id: release; interval: 500; onTriggered: list.held = null }
         onAtYEndChanged: if (atYEnd) { newest = true; root.markRead() }
         delegate: Bubble {
             width: list.width
