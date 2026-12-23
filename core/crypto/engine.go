@@ -408,13 +408,19 @@ func (e *Engine) judge(st *State, users []string) (string, *evaluation, []KeyBat
 	return tenant, ev, batches, err
 }
 
-// pinDevice keeps the first identity keys seen for a device and refuses any others under its ID.
+// matchesPin reports whether these are the identity keys pinned for a device, or none are yet.
+func matchesPin(st *State, user, device, curve, ed string) bool {
+	p, ok := st.DevicePins[devKey(user, device)]
+	return !ok || p == devicePin{curve, ed}
+}
+
+// pinDevice keeps the first identity keys of a device and refuses any others under its ID. Call it
+// only once the user's master key has vouched for the keys: a pin cannot be taken back.
 func pinDevice(st *State, user, device, curve, ed string) bool {
-	k := devKey(user, device)
-	if p, ok := st.DevicePins[k]; ok {
-		return p.Curve == curve && p.Ed == ed
+	if !matchesPin(st, user, device, curve, ed) {
+		return false
 	}
-	st.DevicePins[k] = devicePin{curve, ed}
+	st.DevicePins[devKey(user, device)] = devicePin{curve, ed}
 	return true
 }
 

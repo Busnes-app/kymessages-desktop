@@ -64,18 +64,19 @@ func ky_start(config *C.char, callback C.ky_callback, ctx unsafe.Pointer) C.int 
 	return 0
 }
 
-// ky_call makes a call and returns at once; its answer comes to the callback under id.
+// ky_call makes a call and returns at once. 0: its answer comes to the callback under id, unless
+// ky_stop comes first. -1: the core is not running, so no answer will come.
 //
 //export ky_call
-func ky_call(id C.longlong, method, args *C.char) {
+func ky_call(id C.longlong, method, args *C.char) C.int {
 	name, raw := C.GoString(method), []byte(C.GoString(args))
 	mu.RLock()
 	a := app
 	mu.RUnlock()
+	if a == nil {
+		return -1
+	}
 	go func() {
-		if a == nil {
-			return
-		}
 		out, err := a.Call(name, raw)
 		if err != nil {
 			send(int64(id), map[string]any{"error": session.Describe(err)})
@@ -83,6 +84,7 @@ func ky_call(id C.longlong, method, args *C.char) {
 		}
 		send(int64(id), map[string]any{"ok": out})
 	}()
+	return 0
 }
 
 // ky_stop stops the core. No callback runs after it returns.

@@ -30,9 +30,14 @@ type Status struct {
 	DeviceID    string          `json:"device_id"`
 	Fingerprint string          `json:"fingerprint"`
 	Pending     []PendingChange `json:"pending"`
+	// Problem says why this device is not Verified although it holds the identity: the server's
+	// device list is not one to trust.
+	Problem string `json:"problem"`
 }
 
-// Status asks the server for the user's identity and compares it with this device's.
+// Status asks the server for the user's identity and compares it with this device's. Verified takes
+// a device list that the identity signed, that is no older than one already seen, and that has this
+// device on it; the server's word is never enough.
 func (e *Engine) Status() (Status, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -42,8 +47,14 @@ func (e *Engine) Status() (Status, error) {
 	}
 	out := Status{State: NoIdentity, DeviceID: e.device.DeviceID, Pending: sortedPending(st)}
 	ans, err := e.server.Master()
-	if err != nil || ans.Master == nil {
+	if err != nil {
 		return out, err
+	}
+	if ans.Master == nil {
+		if st.Identity != nil && st.Identity.TenantID == ans.TenantID {
+			out.State = Moved // this device holds one, so "none" is not the server's to say
+		}
+		return out, nil
 	}
 	pub, err := parseMaster(ans.Master.MasterKey.MasterKey)
 	if err != nil {
@@ -56,12 +67,47 @@ func (e *Engine) Status() (Status, error) {
 		out.State = Unverified
 	case id.TenantID != ans.TenantID || id.Version != ans.Master.Version || id.Fingerprint != out.Fingerprint:
 		out.State = Moved
-	case ans.Master.DeviceList != nil && slices.Contains(ans.Master.DeviceList.DeviceIDs, e.device.DeviceID):
-		out.State = Verified
 	default:
 		out.State = Unverified
+		listed, err := e.listed(ans.Master, pub)
+		var refused *IdentityError
+		switch {
+		case errors.As(err, &refused):
+			out.Problem = refused.Error()
+		case err != nil:
+			return out, err
+		case listed:
+			out.State = Verified
+		}
 	}
 	return out, nil
+}
+
+// listed reports whether m's device list names this device, once the list has passed the same
+// checks as before a write. A newer list becomes this device's mark.
+func (e *Engine) listed(m *OwnMaster, pub *hybridsig.PublicKey) (bool, error) {
+	st, err := e.load()
+	if err != nil {
+		return false, err
+	}
+	id := st.Identity
+	if !selfSigned(id.TenantID, e.userID, &m.MasterKey, pub) {
+		return false, identityErr("The server's encryption identity is not signed by its own key.")
+	}
+	if m.DeviceList != nil && !validList(id.TenantID, e.userID, id.Version, m.DeviceList, pub) {
+		return false, identityErr("The server's device list is not signed by this identity.")
+	}
+	key := markKey(id.TenantID, e.userID, id.Fingerprint, id.Version)
+	before := st.Trust.ListMarks[key]
+	if err := e.observeList(st, id, m.DeviceList); err != nil {
+		return false, err
+	}
+	if st.Trust.ListMarks[key] != before {
+		if err := e.save(st); err != nil {
+			return false, err
+		}
+	}
+	return m.DeviceList != nil && slices.Contains(m.DeviceList.DeviceIDs, e.device.DeviceID), nil
 }
 
 // SetupResult carries the recovery key, which is shown once and never stored after Setup returns.
@@ -100,6 +146,8 @@ func (e *Engine) Setup(reset bool) (SetupResult, error) {
 				return none, errors.New("an encryption identity already exists; verify this device instead")
 			}
 			expected = ans.Master.Version
+		} else if !reset && st.Identity != nil && st.Identity.TenantID == ans.TenantID {
+			return none, errors.New("this device already holds an encryption identity, which the server left out; start over with new keys only if you reset it")
 		}
 		if p == nil || p.ExpectedVersion != expected {
 			if p, err = newSetup(ans.TenantID, expected); err != nil {
@@ -127,8 +175,12 @@ func (e *Engine) Setup(reset bool) (SetupResult, error) {
 		if err != nil {
 			return none, err
 		}
-		if version, err = e.server.PutMaster(w); err != nil {
+		got, err := e.server.PutMaster(w)
+		if err != nil {
 			return none, err
+		}
+		if got != version {
+			return none, identityErr("The server stored the encryption identity at another version.")
 		}
 	}
 	id := &Identity{

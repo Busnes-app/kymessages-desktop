@@ -458,9 +458,12 @@ func (e *Engine) Receive() (int, error) {
 		var ids []int64
 		for _, m := range mail {
 			ids = append(ids, m.ID)
-			got, pre := e.openMail(st, m, judge)
+			// Mail works on a copy, so that refused mail leaves nothing behind.
+			next := st.forMail()
+			got, pre := e.openMail(next, m, judge)
 			spent = spent || pre
 			if got {
+				st = next
 				n++
 			}
 		}
@@ -522,7 +525,7 @@ func (s senders) vouchFor(st *State, user string, d DeviceKeys) bool {
 		return false
 	}
 	for _, t := range s.trusted {
-		if t.UserID == user && t.DeviceID == d.DeviceID && t.Curve25519 == d.Curve25519 {
+		if t.UserID == user && t.DeviceID == d.DeviceID && t.Curve25519 == d.Curve25519 && t.Ed25519 == d.Ed25519 {
 			return true
 		}
 	}
@@ -531,7 +534,9 @@ func (s senders) vouchFor(st *State, user string, d DeviceKeys) bool {
 	return pub != nil && crossSigned(s.tenant, user, d, pub, st.Trust.PQ[devKey(user, d.DeviceID)])
 }
 
-// openMail stores the room key in m, if it is one from the device it names.
+// openMail stores the room key in m, if it is one from the device it names. The caller drops st
+// unless it was stored. The server supplies the sender's keys, so they are pinned only when the
+// sender's master key vouches for them; a key from any other device is kept as unverified.
 func (e *Engine) openMail(st *State, m InMail, judge senders) (stored, pre bool) {
 	var c olmMail
 	d := m.SenderKeys
@@ -539,7 +544,7 @@ func (e *Engine) openMail(st *State, m InMail, judge senders) (stored, pre bool)
 		c.Type == nil || (*c.Type != 0 && *c.Type != 1) || c.Body == "" ||
 		d.DeviceID != m.SenderDeviceID || d.Curve25519 != c.SenderKey ||
 		!vodo.VerifyEd25519(d.Ed25519, deviceSelfText(m.SenderUserID, d.DeviceID, d.Curve25519, d.Ed25519), d.Signature) ||
-		!pinDevice(st, m.SenderUserID, d.DeviceID, d.Curve25519, d.Ed25519) {
+		!matchesPin(st, m.SenderUserID, d.DeviceID, d.Curve25519, d.Ed25519) {
 		return false, false
 	}
 	text, pre, err := e.olmDecrypt(st, d.Curve25519, *c.Type, c.Body)
@@ -566,7 +571,9 @@ func (e *Engine) openMail(st *State, m InMail, judge senders) (stored, pre bool)
 		return false, pre
 	}
 	rec.RoomID, rec.SenderUser, rec.SenderDevice, rec.SenderKey = p.Content.RoomID, m.SenderUserID, d.DeviceID, d.Curve25519
-	rec.Verified = judge.vouchFor(st, m.SenderUserID, d)
+	if rec.Verified = judge.vouchFor(st, m.SenderUserID, d); rec.Verified {
+		pinDevice(st, m.SenderUserID, d.DeviceID, d.Curve25519, d.Ed25519)
+	}
 	return storeInbound(st, devKey(d.Curve25519, sid), rec), pre
 }
 
