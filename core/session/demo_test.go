@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,7 +13,9 @@ import (
 
 	"github.com/Busnes-app/kymessages-desktop/core/api"
 	"github.com/Busnes-app/kymessages-desktop/core/chat"
+	"github.com/Busnes-app/kymessages-desktop/core/crypto"
 	"github.com/Busnes-app/kymessages-desktop/core/demo"
+	"github.com/Busnes-app/kymessages-desktop/core/memserver"
 )
 
 type ui struct {
@@ -248,5 +251,54 @@ func TestNothingOfAnAccountComesAfterIt(t *testing.T) {
 	u.app.emitFor(first, "error", "late")
 	if u.saw("error") || u.saw(`unread {"count":0`) {
 		t.Errorf("late events: %v", u.events)
+	}
+}
+
+func TestSecretsAreForgotten(t *testing.T) {
+	u := newUI(t, &MemoryVault{}, t.TempDir())
+	raw := []byte(`{"code":"kymessages://pair?secret=0123456789"}`)
+	_, _ = u.app.Call("pair", raw)
+	if !bytes.Equal(raw, make([]byte, len(raw))) {
+		t.Errorf("the arguments stayed in memory: %q", raw)
+	}
+	u.app.mfa = &pendingMFA{username: "alice", password: "pw", token: "t"}
+	u.call("cancelSignIn", nil, nil)
+	if u.app.mfa != nil {
+		t.Error("the password outlived the second step")
+	}
+
+	keys := memserver.NewKeys()
+	device := func() *account {
+		c, err := crypto.Open("alice", keys.As("alice"), &crypto.MemoryStore{})
+		if err == nil {
+			err = c.PublishKeys()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &account{crypto: c, wake: make(chan struct{}, 1)}
+	}
+	old, joining := device(), device()
+	if _, err := old.crypto.Setup(false); err != nil {
+		t.Fatal(err)
+	}
+	do := func(l *account, method string, in args) any {
+		t.Helper()
+		out, err := u.app.cryptoCall(l, method, in)
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		return out
+	}
+	offer := do(old, "offer", args{}).(*crypto.Offer)
+	do(joining, "join", args{Text: offer.Text})
+	peer := do(old, "pollOffer", args{}).(*crypto.Peer)
+	do(old, "approve", args{Code: peer.Code})
+	if old.offer != nil || old.peer != nil {
+		t.Error("the offer outlived its approval")
+	}
+	do(joining, "cancelJoin", args{})
+	if joining.join != nil {
+		t.Error("the join outlived its cancellation")
 	}
 }
