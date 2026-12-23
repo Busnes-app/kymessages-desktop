@@ -304,16 +304,24 @@ private slots:
         const auto wheel = [&](int steps) {
             for (int i = 0; i < qAbs(steps); ++i)
                 QTest::wheelEvent(ui.window, list->mapToScene({list->width() / 2, list->height() / 2}), {0, steps > 0 ? 120 : -120});
-            Ui::settle(200);
             return QTest::qWaitFor([&] { return !list->property("moving").toBool(); }, 5000);
+        };
+        // The list holds the reader's place until new bubbles have their height, then lets go.
+        const auto letGo = [&] { return QTest::qWaitFor([&] { return !list->property("held").value<QQuickItem*>(); }, 5000); };
+        // Qt lays the window out later, and drops a scroll that is under way when it does.
+        const auto resized = [&](int height) {
+            const qreal want = list->height() + height - ui.window->height();
+            ui.window->resize(1280, height);
+            const bool done = QTest::qWaitFor([&] { return qFuzzyCompare(list->height(), want); }, 5000);
+            QCoreApplication::processEvents(); // and what the list put off until then
+            return done;
         };
         for (int i = 1; i <= 40; ++i)
             arrive(QStringLiteral("message number %1").arg(i));
         QTRY_COMPARE_WITH_TIMEOUT(count(), 43, 20000);
         QVERIFY(fetched(43));
-        Ui::settle(200);
-        QVERIFY(list->property("contentHeight").toReal() > 2 * list->height());
-        QVERIFY(top(42) >= 0 && top(0) < 0); // it followed
+        QTRY_VERIFY(list->property("contentHeight").toReal() > 2 * list->height());
+        QTRY_VERIFY(top(42) >= 0 && top(0) < 0); // it followed
         // Opened again, it starts at the newest.
         QVERIFY(ui.click(QStringLiteral("room-product-design")) && ui.click(QStringLiteral("room-general")));
         page = ui.wait(QStringLiteral("conversation"));
@@ -342,18 +350,15 @@ private slots:
             ++all;
             QTRY_COMPARE(count(), all);
             QVERIFY(fetched(all));
-            Ui::settle(300);
+            QVERIFY(letGo());
             QCOMPARE(marked(), 43); // not seen, so not read
             QVERIFY2(qAbs(top(reading) - place) < 1.5, // and nothing moved
                 qPrintable(QStringLiteral("%1: message %2 went from %3 to %4").arg(steps).arg(reading).arg(place).arg(top(reading))));
         }
-        ui.window->resize(1280, 600); // nor does a keyboard take the reader away
-        Ui::settle(300);
+        QVERIFY(resized(600)); // nor does a keyboard take the reader away
         QVERIFY(top(44) < 0);
         QCOMPARE(marked(), 43);
-        ui.window->resize(1280, 800);
-        Ui::settle(300); // a resize ends a scroll that is under way
-
+        QVERIFY(resized(800));
         QVERIFY(wheel(-60));
         QVERIFY(top(44) >= 0);
         QTRY_COMPARE(marked(), 45);
