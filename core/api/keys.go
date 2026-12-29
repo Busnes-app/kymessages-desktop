@@ -72,7 +72,12 @@ func (k Keys) AckToDevice(device string, ids []int64) error {
 
 // DeleteDevice implements crypto.KeyServer.
 func (k Keys) DeleteDevice(device string) error {
-	return k.call("DELETE", "/api/v1/keys/devices/"+esc(device), nil, nil, 512*kib)
+	err := k.call("DELETE", "/api/v1/keys/devices/"+esc(device), nil, nil, 512*kib)
+	var e *Error
+	if errors.As(err, &e) && e.Status == http.StatusNotFound {
+		return nil // it is gone already
+	}
+	return err
 }
 
 // Master implements crypto.KeyServer.
