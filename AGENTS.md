@@ -61,8 +61,10 @@ Everything runs in `org.kde.Sdk` 6.11 with its Go and Rust extensions; the host 
   each new one to `ui.secretsEndWithTheirPlace`.
 - **Prove first, then keep it or say it.** The server is not trusted. The engine pins a device, raises a
   mark or stores a count only from data whose signature it checked, and refused mail leaves no trace.
-  "Verified" needs a signed device list that is not older than one already seen. See
-  `core/crypto/hostile_test.go`.
+  "Verified" is the check that sending makes (`judge` in `core/crypto/engine.go`); one that could not
+  be finished is `unchecked`, neither yes nor no. See `hostile_test.go` and `verified_test.go` there.
+- **Text that is kept keeps its version.** Every way to show, search or announce held text goes through
+  `chat.Engine.view`. `core/crypto/testdata/edit_versions.json` is the server repository's file.
 - **A failed request loses no work.** `session.step` puts back what it did not finish, and `ky_call`
   always says whether an answer will come.
 - **Enter does what the button does**, under the same `enabled`. A field's `onAccepted` checks it. Add
