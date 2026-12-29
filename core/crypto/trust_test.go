@@ -160,12 +160,19 @@ func runScenario(t *testing.T, name string) map[string]bool {
 		return got
 	case "delisted_fresh_mail", "delisted_delayed_mail":
 		// The server refuses fresh mail from a removed device, so no client reads any. Delayed mail
-		// is judged by the cross-signature the device had.
+		// is read unless it shows other keys than the pinned ones, and nobody vouches for its key.
+		// TestMailFromARemovedDeviceIsNotAuthenticated sends some.
 		sent := name == "delisted_delayed_mail"
-		s := senders{org, nil, map[string]*hybridsig.PublicKey{dana: w.priv.Public()}}
-		full := &State{}
+		ev, err := evaluate(org, []string{dana}, []KeyBatch{{TenantID: org, Devices: devs(d1, d2), MasterKeys: w.master(w.list(2, "d1"))}}, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		full, v := &State{}, &verdict{evaluation: ev, tenant: org}
 		full.init()
-		return map[string]bool{"sent": sent, "readable": sent && s.vouchFor(full, dana, d2)}
+		if !v.vouchFor(full, dana, d1) || v.vouchFor(full, dana, d2) {
+			t.Error("a key is vouched for by more or less than the current list")
+		}
+		return map[string]bool{"sent": sent, "readable": sent && matchesPin(full, dana, d2.DeviceID, d2.Curve25519, d2.Ed25519)}
 	case "pq_key_stripped":
 		d1.XWingKey = ""
 		return ask([]string{dana}, KeyBatch{Devices: devs(d1, d2), MasterKeys: w.master(w.list(1, "d1", "d2"))})
