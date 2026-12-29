@@ -185,3 +185,8 @@ func (k Keys) DeletePairing(id string, unsealedOnly bool) error {
 	}
 	return k.call("DELETE", path, nil, nil, 512*kib)
 }
+
+// Refusal reports that the server took the request in and said no, unlike an outage or a limit.
+func (e *Error) Refusal() bool {
+	return e.Status >= 400 && e.Status < 500 && e.Status != http.StatusTooManyRequests && e.Status != http.StatusRequestTimeout
+}

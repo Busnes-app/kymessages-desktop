@@ -3,7 +3,6 @@ package crypto
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -25,6 +24,9 @@ type Inner struct {
 	Files     json.RawMessage `json:"files,omitempty"`
 	// Original is what an edit says the message it edits holds (package chat's provenance).
 	Original json.RawMessage `json:"original,omitempty"`
+	// Revision is an edit's number (see Version). To Encrypt it is the number of the version the
+	// edit was made from.
+	Revision int64 `json:"revision,omitempty"`
 }
 
 type envelope struct {
@@ -61,11 +63,27 @@ type roomKeyContent struct {
 	SealedKey  string `json:"sealed_session_key,omitempty"`
 }
 
-// MissingKeysError names verified devices no message can be sent to, so nothing was sent.
-type MissingKeysError struct{ Devices []DeviceRef }
+// Reasons for a NoReaderError.
+const (
+	ReaderChanged     = "changed"     // a changed identity waits to be accepted
+	ReaderNone        = "nobody"      // nobody else has a verified device yet
+	ReaderUnreachable = "unreachable" // the server has no key to reach their devices with
+)
 
-func (e *MissingKeysError) Error() string {
-	return fmt.Sprintf("%d of the recipients' devices cannot be reached right now; try again", len(e.Devices))
+// NoReaderError reports that nobody else in the room could read a message, so nothing was sent.
+type NoReaderError struct {
+	Reason string
+	Users  []string // whose identity changed
+}
+
+func (e *NoReaderError) Error() string {
+	switch e.Reason {
+	case ReaderChanged:
+		return "nobody else could read this: accept the changed identity in this room first"
+	case ReaderNone:
+		return "nobody else in this room has set up encryption yet"
+	}
+	return "the others' devices cannot receive encrypted messages right now; try again later"
 }
 
 func sharedTag(t Target) string {
@@ -75,30 +93,70 @@ func sharedTag(t Target) string {
 	return t.Curve25519
 }
 
-// CanSend refuses with ErrNotVerified when Encrypt would, for work that must not start in vain.
-func (e *Engine) CanSend() error {
+// CanSend refuses when Encrypt for the same members would, for work that must not start in vain.
+func (e *Engine) CanSend(members []string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	st, err := e.load()
 	if err != nil {
 		return err
 	}
-	if st.Identity == nil {
-		return ErrNotVerified
-	}
-	_, ev, _, err := e.judge(st, []string{e.userID})
-	if err != nil {
+	if _, err := e.readers(st, members); err != nil {
 		return err
 	}
-	if !slices.Contains(ev.targets, e.device) {
-		return ErrNotVerified
+	return e.save(st)
+}
+
+// readers are the verified devices of members, and the user's other ones, that can get a room key
+// now. A device the server has no usable key for is left out until it has one. It refuses unless
+// this exact device is verified in the same look-up and somebody else, if there is anyone, can read.
+func (e *Engine) readers(st *State, members []string) ([]Target, error) {
+	if st.Identity == nil {
+		return nil, ErrNotVerified
 	}
-	return nil
+	v, err := e.judge(st, members)
+	if err != nil {
+		return nil, err
+	}
+	v.commit(&st.Trust)
+	if !v.trusted {
+		return nil, errors.Join(ErrNotVerified, e.save(st))
+	}
+	var targets []Target
+	for _, t := range v.targets {
+		if _, waiting := st.Trust.Pending[t.UserID]; !waiting && t != e.device &&
+			pinDevice(st, t.UserID, t.DeviceID, t.Curve25519, t.Ed25519) {
+			targets = append(targets, t)
+		}
+	}
+	if err := e.openOlm(st, targets); err != nil {
+		return nil, err
+	}
+	another := func(t Target) bool { return t.UserID != e.userID }
+	found := slices.ContainsFunc(targets, another)
+	targets = slices.DeleteFunc(targets, func(t Target) bool { return latestOlm(st, t.Curve25519) == "" })
+	if slices.ContainsFunc(targets, another) || !slices.ContainsFunc(members, func(u string) bool { return u != e.userID }) {
+		return targets, nil
+	}
+	none := &NoReaderError{Reason: ReaderNone}
+	if found {
+		none.Reason = ReaderUnreachable
+	}
+	for _, u := range members {
+		if _, waiting := st.Trust.Pending[u]; waiting && !slices.Contains(none.Users, u) {
+			none.Reason, none.Users = ReaderChanged, append(none.Users, u)
+		}
+	}
+	// Kept, so that the change can be shown and accepted.
+	if err := e.save(st); err != nil {
+		return nil, err
+	}
+	return nil, none
 }
 
 // Encrypt encrypts in for the verified devices of members (and the user's own), starting a new
-// Megolm session after 100 messages, 7 days, or when anyone who had the key left. It refuses
-// unless this exact device is verified in the same look-up.
+// Megolm session after 100 messages, 7 days, or when anyone who had the key left. It refuses when
+// readers does.
 func (e *Engine) Encrypt(roomID string, members []string, in Inner) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -106,28 +164,19 @@ func (e *Engine) Encrypt(roomID string, members []string, in Inner) (string, err
 	if err != nil {
 		return "", err
 	}
-	if st.Identity == nil {
-		return "", ErrNotVerified
-	}
-	users := []string{e.userID}
-	for _, m := range members {
-		if !slices.Contains(users, m) {
-			users = append(users, m)
-		}
-	}
-	_, ev, _, err := e.judge(st, users)
+	targets, err := e.readers(st, members)
 	if err != nil {
 		return "", err
 	}
-	if !slices.Contains(ev.targets, e.device) {
-		return "", ErrNotVerified
-	}
-	ev.commit(&st.Trust)
-	var targets []Target
-	for _, t := range ev.targets {
-		if _, waiting := st.Trust.Pending[t.UserID]; !waiting && t != e.device &&
-			pinDevice(st, t.UserID, t.DeviceID, t.Curve25519, t.Ed25519) {
-			targets = append(targets, t)
+	if in.Type != "edit" {
+		in.Revision = 0
+	} else {
+		kept, err := e.store.Shown(messageKey(roomID, e.userID, in.MessageID))
+		if err != nil {
+			return "", err
+		}
+		if in.Revision, err = nextVersion(kept, in.Revision); err != nil {
+			return "", err
 		}
 	}
 
@@ -238,20 +287,8 @@ func (e *Engine) newInbound(sessionKey string) (*InboundEntry, string, error) {
 }
 
 // shareKey sends the room's session key to targets over Olm, sealed again to each device's X-Wing
-// key. It fails before anything is ratcheted if any of them cannot be reached.
+// key. Every target has an Olm session.
 func (e *Engine) shareKey(st *State, roomID string, g *vodo.Group, targets []Target) error {
-	if err := e.openOlm(st, targets); err != nil {
-		return err
-	}
-	var missing []DeviceRef
-	for _, t := range targets {
-		if latestOlm(st, t.Curve25519) == "" {
-			missing = append(missing, DeviceRef{t.UserID, t.DeviceID})
-		}
-	}
-	if missing != nil {
-		return &MissingKeysError{missing}
-	}
 	sid, err := g.ID()
 	if err != nil {
 		return err
@@ -374,7 +411,7 @@ func (e *Engine) openOlm(st *State, targets []Target) error {
 			delete(byDevice, c.DeviceRef)
 			s, err := acct.Outbound(t.Curve25519, c.Key)
 			if err != nil {
-				continue // an unusable key counts as missing
+				continue // an unusable key counts as none
 			}
 			id, err := s.ID()
 			if err == nil {
@@ -497,17 +534,17 @@ func (e *Engine) senders(st *State, mail []InMail) (senders, error) {
 			users = append(users, m.SenderUserID)
 		}
 	}
-	tenant, ev, batches, err := e.judge(st, users)
+	// Only a verified device pins, so an unverified one keeps no first sight of anyone.
+	if st.Identity == nil {
+		return out, nil
+	}
+	v, err := e.judge(st, users)
 	if err != nil {
 		return out, err
 	}
-	// Only a verified device pins, so an unverified one keeps no first sight of anyone.
-	if st.Identity == nil {
-		return senders{}, nil
-	}
-	ev.commit(&st.Trust)
-	out = senders{tenant, ev.targets, map[string]*hybridsig.PublicKey{}}
-	for _, b := range batches {
+	v.commit(&st.Trust)
+	out = senders{v.tenant, v.targets, map[string]*hybridsig.PublicKey{}}
+	for _, b := range v.batches {
 		for uid, rec := range b.MasterKeys {
 			if _, waiting := st.Trust.Pending[uid]; waiting {
 				continue
@@ -624,7 +661,11 @@ type Opened struct {
 	// Authenticated: the key came over Olm from a device its user's master key vouches for.
 	Authenticated bool
 	Restored      bool // read with a key from the backup
+	Version       Version
 }
+
+// Proven reports whether the message is its sender's beyond the server's word.
+func (o *Opened) Proven() bool { return o.Authenticated || o.Restored }
 
 // WaitingError reports a message whose room key has not arrived.
 type WaitingError struct{ SessionID string }
@@ -644,20 +685,111 @@ const damaged = "This message is damaged."
 // Decrypt opens a room message the server says messageID, roomID and senderID about, and checks
 // each against what the message itself is bound to.
 func (e *Engine) Decrypt(messageID, roomID, senderID, body string) (Opened, error) {
-	return e.DecryptIf(messageID, roomID, senderID, body, nil)
+	return e.DecryptWhole(messageID, roomID, senderID, body, nil)
 }
 
-// DecryptIf is Decrypt for an envelope that must hold something particular: when accept refuses
-// its content, the message is refused before it can claim a place in the replay journal.
-func (e *Engine) DecryptIf(messageID, roomID, senderID, body string, accept func(Inner) error) (Opened, error) {
+// DecryptWhole is Decrypt for a message that is more than its envelope: whole checks the rest,
+// without the engine's lock, before the message claims its place in the replay journal and its
+// version is kept. What whole refuses leaves nothing behind.
+func (e *Engine) DecryptWhole(messageID, roomID, senderID, body string, whole func(Opened) error) (Opened, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	st, err := e.read()
+	o, slot, err := e.open(messageID, roomID, senderID, body)
 	if err != nil {
 		return Opened{}, err
 	}
-	var none Opened
-	bad := func(msg string) (Opened, error) { return none, &MessageError{msg} }
+	message := messageKey(roomID, senderID, messageID)
+	look := func() (owner string, kept *Version, err error) {
+		if owner, err = e.owner(slot, messageID); err != nil {
+			return "", nil, err
+		}
+		if kept, err = e.store.Shown(message); err == nil && !MayShow(kept, o.Version) {
+			err = ErrOlder
+		}
+		return owner, kept, err
+	}
+	owner, kept, err := look()
+	if err != nil {
+		return Opened{}, err
+	}
+	if whole != nil {
+		err := e.unlocked(func() error { return whole(o) })
+		if err != nil {
+			return Opened{}, err
+		}
+		if e.closed {
+			return Opened{}, ErrClosed
+		}
+		if owner, kept, err = look(); err != nil {
+			return Opened{}, err
+		}
+	}
+	keep := keptAfter(kept, o.Version, o.Proven())
+	if keep != nil && kept != nil && *keep == *kept {
+		keep = nil
+	}
+	if owner == "" || keep != nil {
+		if err := e.store.RecordSeen(slot, messageID, message, keep); err != nil {
+			return Opened{}, err
+		}
+	}
+	return o, nil
+}
+
+func (e *Engine) unlocked(f func() error) error {
+	e.mu.Unlock()
+	defer e.mu.Lock()
+	return f()
+}
+
+// DecryptFirst opens the envelope a message was first sent in, which must hold something
+// particular: what accept refuses claims no place in the replay journal. No version rule applies.
+func (e *Engine) DecryptFirst(messageID, roomID, senderID, body string, accept func(Inner) error) (Opened, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	o, slot, err := e.open(messageID, roomID, senderID, body)
+	if err == nil {
+		err = accept(o.Inner)
+	}
+	if err != nil {
+		return Opened{}, err
+	}
+	owner, err := e.owner(slot, messageID)
+	if err == nil && owner == "" {
+		err = e.store.RecordSeen(slot, messageID, "", nil)
+	}
+	if err != nil {
+		return Opened{}, err
+	}
+	return o, nil
+}
+
+// Shown is the newest version of a message this device has shown, or nil.
+func (e *Engine) Shown(roomID, senderID, messageID string) (*Version, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return nil, ErrClosed
+	}
+	return e.store.Shown(messageKey(roomID, senderID, messageID))
+}
+
+// owner is the message a ratchet slot was first opened for ("" if none), if not another than messageID.
+func (e *Engine) owner(slot, messageID string) (string, error) {
+	owner, err := e.store.SeenOwner(slot)
+	if err == nil && owner != "" && owner != messageID {
+		return "", &MessageError{"This message is a replay of another message."}
+	}
+	return owner, err
+}
+
+// open reads an envelope and checks what the server says about it. slot is its ratchet index.
+func (e *Engine) open(messageID, roomID, senderID, body string) (o Opened, slot string, err error) {
+	st, err := e.read()
+	if err != nil {
+		return Opened{}, "", err
+	}
+	bad := func(msg string) (Opened, string, error) { return Opened{}, "", &MessageError{msg} }
 	var env envelope
 	if json.Unmarshal([]byte(body), &env) != nil || env.Alg != "megolm.v1" || env.SenderKey == "" ||
 		env.DeviceID == "" || env.SessionID == "" || env.Ciphertext == "" {
@@ -666,7 +798,7 @@ func (e *Engine) DecryptIf(messageID, roomID, senderID, body string, accept func
 	key := devKey(env.SenderKey, env.SessionID)
 	via := st.Inbound[key]
 	if via == nil {
-		return none, &WaitingError{env.SessionID}
+		return Opened{}, "", &WaitingError{env.SessionID}
 	}
 	if via.SenderKey != env.SenderKey || via.SenderDevice != env.DeviceID || via.SenderUser != senderID {
 		return bad("This message did not come from the device it names.")
@@ -683,9 +815,8 @@ func (e *Engine) DecryptIf(messageID, roomID, senderID, body string, accept func
 	if err != nil {
 		return bad("This message was sent before this device could read the room.")
 	}
-	var in Inner
-	if json.Unmarshal([]byte(text), &in) != nil || in.Body == nil ||
-		!slices.Contains([]string{"text", "reply", "attachment", "edit"}, in.Type) {
+	in, ok := parseInner(text)
+	if !ok || in.Body == nil || !slices.Contains([]string{"text", "reply", "attachment", "edit"}, in.Type) {
 		return bad(damaged)
 	}
 	if in.RoomID != roomID {
@@ -694,24 +825,11 @@ func (e *Engine) DecryptIf(messageID, roomID, senderID, body string, accept func
 	if in.Type == "edit" && in.MessageID != messageID {
 		return bad("This edit belongs to another message.")
 	}
-	if accept != nil {
-		if err := accept(in); err != nil {
-			return none, err
-		}
-	}
-	slot := key + "\n" + itoa(index)
-	owner, err := e.store.SeenOwner(slot)
+	version, err := versionOf(in.Revision, env.Ciphertext)
 	if err != nil {
-		return none, err
+		return bad(damaged)
 	}
-	if owner == "" {
-		if err := e.store.RecordSeen(slot, messageID); err != nil {
-			return none, err
-		}
-	} else if owner != messageID {
-		return bad("This message is a replay of another message.")
-	}
-	return Opened{in, via.authenticates(), via.FromBackup}, nil
+	return Opened{in, via.authenticates(), via.FromBackup, version}, key + "\n" + itoa(index), nil
 }
 
 func (e *Engine) openMegolm(rec *InboundEntry, ct string) (string, int64, error) {

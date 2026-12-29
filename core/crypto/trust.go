@@ -107,6 +107,10 @@ type evaluation struct {
 	targets []Target
 	blocked map[string]bool
 	staged  Trust
+	// allowed is each user's newest signed list; a user whose list is not one to trust has none.
+	allowed map[string][]string
+	// seen is the key of each user whose published identity is signed and is the pinned one.
+	seen map[string]string
 }
 
 func (e *evaluation) commit(t *Trust) {
@@ -203,7 +207,7 @@ type master struct {
 //     seen with an X-Wing key is never taken without it.
 //  5. A bot's devices come from its pinned owner's newest signed list, by the same rules.
 func evaluate(tenant string, recipients []string, batches []KeyBatch, state *Trust) (*evaluation, error) {
-	ev := &evaluation{blocked: map[string]bool{}}
+	ev := &evaluation{blocked: map[string]bool{}, allowed: map[string][]string{}, seen: map[string]string{}}
 	ev.staged.init()
 	masters := map[string]master{}
 	lists := map[string][]MasterKey{}
@@ -258,7 +262,6 @@ func evaluate(tenant string, recipients []string, batches []KeyBatch, state *Tru
 		}
 	}
 
-	allowed := map[string][]string{}
 	final := map[string]master{}
 	for uid, m := range masters {
 		if p, ok := state.Pending[uid]; ok {
@@ -276,7 +279,7 @@ func evaluate(tenant string, recipients []string, batches []KeyBatch, state *Tru
 			ev.staged.Pending[uid] = PendingChange{uid, pinned, m.fp}
 			continue
 		}
-		final[uid] = m
+		final[uid], ev.seen[uid] = m, m.fp
 
 		key := markKey(tenant, uid, m.fp, m.rec.Version)
 		mark := lookup(state.ListMarks, key)
@@ -297,7 +300,7 @@ func evaluate(tenant string, recipients []string, batches []KeyBatch, state *Tru
 			ev.blocked[uid] = true
 			continue
 		}
-		allowed[uid] = best.DeviceIDs
+		ev.allowed[uid] = best.DeviceIDs
 	}
 
 	done := map[string]bool{}
@@ -313,7 +316,7 @@ func evaluate(tenant string, recipients []string, batches []KeyBatch, state *Tru
 		if ev.blocked[uid] {
 			continue
 		}
-		for _, id := range allowed[uid] {
+		for _, id := range ev.allowed[uid] {
 			d, ok := devices[uid][id]
 			if !ok || !crossSigned(tenant, uid, d, final[uid].pub, state.PQ[devKey(uid, id)]) {
 				continue

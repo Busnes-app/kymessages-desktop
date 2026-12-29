@@ -9,10 +9,11 @@ import (
 
 // MemoryStore keeps an account only in memory: for a session with no Secret Service, and tests.
 type MemoryStore struct {
-	mu   sync.Mutex
-	key  []byte
-	raw  []byte
-	seen map[string]string
+	mu    sync.Mutex
+	key   []byte
+	raw   []byte
+	seen  map[string]string
+	shown map[string]Version
 }
 
 // PickleKey implements Store.
@@ -58,12 +59,26 @@ func (m *MemoryStore) SeenOwner(slot string) (string, error) {
 	return m.seen[slot], nil
 }
 
+// Shown implements Store.
+func (m *MemoryStore) Shown(message string) (*Version, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v, ok := m.shown[message]; ok {
+		return &v, nil
+	}
+	return nil, nil
+}
+
 // RecordSeen implements Store.
-func (m *MemoryStore) RecordSeen(slot, id string) error {
+func (m *MemoryStore) RecordSeen(slot, id, message string, v *Version) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	mk(&m.seen)
 	m.seen[slot] = id
+	if v != nil {
+		mk(&m.shown)
+		m.shown[message] = *v
+	}
 	return nil
 }
 
@@ -71,7 +86,7 @@ func (m *MemoryStore) RecordSeen(slot, id string) error {
 func (m *MemoryStore) Clear() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.raw, m.key, m.seen = nil, nil, nil
+	m.raw, m.key, m.seen, m.shown = nil, nil, nil, nil
 	return nil
 }
 
@@ -79,5 +94,5 @@ func (m *MemoryStore) Clear() error {
 func (m *MemoryStore) Clone() *MemoryStore {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return &MemoryStore{key: m.key, raw: m.raw, seen: maps.Clone(m.seen)}
+	return &MemoryStore{key: m.key, raw: m.raw, seen: maps.Clone(m.seen), shown: maps.Clone(m.shown)}
 }
