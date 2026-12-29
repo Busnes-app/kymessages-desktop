@@ -7,6 +7,7 @@ package crypto
 import (
 	"crypto/rand"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -84,6 +85,8 @@ type Engine struct {
 	ro     *State // the stored state, for reads only; dropped by every save
 	// This device, as in the stored state; replaced only by reregister.
 	device Target
+	// prepared is a new identity whose recovery key the user has not confirmed: in memory only.
+	prepared *PendingSetup
 }
 
 // Open loads the account's device from store, making one on first use. It publishes nothing.
@@ -191,6 +194,7 @@ func (e *Engine) Close() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.closed, e.ro = true, nil
+	e.dropPrepared()
 	clear(e.key)
 }
 
@@ -387,21 +391,48 @@ func (e *Engine) update(f func(*State) error) error {
 	return e.save(st)
 }
 
-// DeleteDevice removes this device from the user's signed list, as far as that works now, and then
-// from the server.
+// DeleteDevice removes this device from the user's signed list and from the server. It tries the
+// second when the first fails: a server that forgets the device gives it no keys either. After an
+// error the removal is not finished, and another device of the user finishes it with Retire.
 func (e *Engine) DeleteDevice() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	st, err := e.load()
-	if err != nil {
-		if e.closed {
-			return err
-		}
-	} else if st.Identity != nil {
-		// Signing out goes on without it: a server that forgets the device gives it no keys either.
-		_ = e.unlist(st, st.Identity)
+	if e.closed {
+		return err
 	}
-	return e.server.DeleteDevice(e.device.DeviceID)
+	if err == nil && st.Identity != nil {
+		err = e.unlist(st, st.Identity, []string{e.device.DeviceID})
+	}
+	return errors.Join(err, e.server.DeleteDevice(e.device.DeviceID))
+}
+
+// Retire finishes the removal of other devices of this user whose own sign-out could not. Only a
+// verified device can. Without an error, none of them is on the signed list or the server any more.
+func (e *Engine) Retire(devices []string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, err := e.load()
+	if err != nil {
+		return err
+	}
+	devices = slices.DeleteFunc(slices.Clone(devices), func(d string) bool { return d == e.device.DeviceID })
+	if len(devices) == 0 {
+		return nil
+	}
+	if err := e.stillVerified(st); err != nil {
+		return err
+	}
+	if err := e.unlist(st, st.Identity, devices); err != nil {
+		return err
+	}
+	if err := e.save(st); err != nil {
+		return err
+	}
+	for _, d := range devices {
+		err = errors.Join(err, e.server.DeleteDevice(d))
+	}
+	return err
 }
 
 // --- Trust ---
@@ -425,14 +456,18 @@ func (e *Engine) query(users []string) (string, []KeyBatch, error) {
 type verdict struct {
 	*evaluation
 	tenant  string
+	users   []string // this user first
 	batches []KeyBatch
 	// trusted: this exact device is on the user's newest signed list, with the identity's signature.
 	trusted bool
+	// sights are the keys of users seen for the first time, and bots the owners of bots seen for the
+	// first time. Targets may rest on them; only pinSights keeps them.
+	sights, bots map[string]string
 }
 
-// judge looks this device and users up and decides their devices against the synced pin set. Only
-// a device that is itself trusted takes first sights of colleagues on; they join the shared set
-// before any of their devices is trusted. st needs an identity. The result is not committed.
+// judge looks this device and users up and decides their devices against the synced pin set. The
+// result is not committed, and it holds first sights back: the caller takes them on with pinSights
+// once its work goes ahead. A device that is not itself trusted gets none. st needs an identity.
 func (e *Engine) judge(st *State, users []string) (*verdict, error) {
 	id := st.Identity
 	all := []string{e.userID}
@@ -469,19 +504,13 @@ func (e *Engine) judge(st *State, users []string) (*verdict, error) {
 	if v.trusted {
 		st.SignedAgain = ""
 	}
-	sights := v.staged.Pins
-	delete(sights, e.userID)
-	if v.trusted && (unshared || len(sights) > 0) {
-		if err := e.syncPins(st, id, pinWork{sights: sights}); err != nil {
+	if v.trusted && unshared {
+		if err := e.syncPins(st, id, pinWork{}); err != nil {
 			return nil, err
 		}
-		if v.evaluation, err = evaluate(v.tenant, all, v.batches, &st.Trust); err != nil {
+		if err := e.decide(st, v); err != nil {
 			return nil, err
 		}
-		v.trusted = slices.Contains(v.targets, e.device)
-	}
-	if !v.trusted {
-		v.onlyKnown(st)
 	}
 	return v, nil
 }
@@ -494,23 +523,72 @@ func (e *Engine) look(st *State, users []string) (*verdict, error) {
 	if tenant != st.Identity.TenantID {
 		return nil, identityErr("The server answered for another organisation.")
 	}
-	ev, err := evaluate(tenant, users, batches, &st.Trust)
-	if err != nil {
-		return nil, err
-	}
-	return &verdict{ev, tenant, batches, slices.Contains(ev.targets, e.device)}, nil
+	v := &verdict{tenant: tenant, users: users, batches: batches}
+	return v, e.decide(st, v)
 }
 
-// onlyKnown leaves out everyone who was not pinned before, for a device that may not pin.
-func (v *verdict) onlyKnown(st *State) {
-	v.targets = slices.DeleteFunc(v.targets, func(t Target) bool {
-		if t.Bot {
-			owner := st.Trust.BotOwners[t.UserID]
-			return owner == "" || st.Trust.Pins[owner] == ""
+// decide evaluates v's look-up against st, and takes the first sights out of what is staged: what
+// is left are observations of keys pinned before, list marks and changes, which hold by themselves.
+func (e *Engine) decide(st *State, v *verdict) (err error) {
+	if v.evaluation, err = evaluate(v.tenant, v.users, v.batches, &st.Trust); err != nil {
+		return err
+	}
+	v.trusted = slices.Contains(v.targets, e.device)
+	pinned := func(user string) bool {
+		if strings.HasPrefix(user, "bot_") {
+			owner := st.Trust.BotOwners[user]
+			return owner != "" && st.Trust.Pins[owner] != ""
 		}
-		return st.Trust.Pins[t.UserID] == ""
+		return st.Trust.Pins[user] != ""
+	}
+	v.sights, v.bots = v.staged.Pins, v.staged.BotOwners
+	delete(v.sights, e.userID)
+	v.staged.Pins, v.staged.BotOwners = nil, nil
+	maps.DeleteFunc(v.staged.PQ, func(device, _ string) bool {
+		user, _, _ := strings.Cut(device, "\n")
+		return !pinned(user)
 	})
-	v.staged.Pins, v.staged.BotOwners, v.staged.PQ = nil, nil, nil
+	if !v.trusted {
+		v.sights, v.bots = nil, nil
+		v.targets = slices.DeleteFunc(v.targets, func(t Target) bool { return !pinned(t.UserID) })
+	}
+	return nil
+}
+
+// pinSights takes on what v saw for the first time of users, and of the owners of bots among them.
+// All of it joins the shared set in one write before anything is kept here. v is decided again and
+// committed: a user another device pinned with another key meanwhile is no target any more.
+func (e *Engine) pinSights(st *State, v *verdict, users []string) error {
+	sights, bots := map[string]string{}, map[string]string{}
+	for _, u := range users {
+		if owner, ok := v.bots[u]; ok {
+			if st.Trust.BotOwners[u] == "" {
+				bots[u] = owner
+			}
+			u = owner
+		}
+		if fp, ok := v.sights[u]; ok {
+			sights[u] = fp
+		}
+	}
+	if len(sights) == 0 && len(bots) == 0 {
+		return nil
+	}
+	if len(sights) > 0 {
+		if err := e.syncPins(st, st.Identity, pinWork{sights: sights}); err != nil {
+			return err
+		}
+	}
+	for bot, owner := range bots {
+		if _, waiting := st.Trust.Pending[owner]; !waiting {
+			st.Trust.BotOwners[bot] = owner
+		}
+	}
+	if err := e.decide(st, v); err != nil {
+		return err
+	}
+	v.commit(&st.Trust)
+	return nil
 }
 
 // refusal reports that the server took a request in and said no, unlike an outage.
@@ -528,9 +606,14 @@ func (e *Engine) stillVerified(st *State) error {
 	return err
 }
 
-// verifiedLook is judge for work that only a verified device may do; it stores what it learnt.
+// verifiedLook is judge for work that only a verified device may do, on users the user is looking
+// at: it takes first sights of them on, and stores what it learnt.
 func (e *Engine) verifiedLook(st *State, users []string) (*verdict, error) {
 	v, err := e.judge(st, users)
+	if err == nil {
+		v.commit(&st.Trust)
+		err = e.pinSights(st, v, users)
+	}
 	var refused *IdentityError
 	switch {
 	case errors.As(err, &refused) || errors.Is(err, ErrClosed):
@@ -538,7 +621,6 @@ func (e *Engine) verifiedLook(st *State, users []string) (*verdict, error) {
 	case err != nil:
 		return nil, &UncheckedError{err}
 	}
-	v.commit(&st.Trust)
 	if err := e.save(st); err != nil {
 		return nil, err
 	}

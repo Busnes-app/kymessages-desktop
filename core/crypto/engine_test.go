@@ -363,3 +363,75 @@ func TestSetupLeavesNoRecoverySecretInMemory(t *testing.T) {
 	_, err = other.Restore(r.RecoveryKey)
 	ok(t, err)
 }
+
+// The user has to have saved the recovery key before anything rests on it.
+func TestSetupPublishesNothingBeforeItIsConfirmed(t *testing.T) {
+	k := memserver.NewKeys()
+	alice, m, s := onMoody(t, k, "alice")
+	nothing := func(when string) {
+		t.Helper()
+		k.Lock(func() {
+			if k.Masters["alice"] != nil || m.signed != 0 {
+				t.Errorf("%s: an identity was published", when)
+			}
+		})
+		st, err := s.Load()
+		ok(t, err)
+		if st.Identity != nil || st.PendingSetup != nil {
+			t.Errorf("%s: an identity was stored", when)
+		}
+	}
+	first, err := alice.PrepareSetup(false)
+	ok(t, err)
+	nothing("prepared")
+	alice.CancelSetup()
+	nothing("cancelled")
+	if alice.ConfirmSetup() == nil {
+		t.Error("confirmed a key that was cancelled")
+	}
+	_, err = alice.PrepareSetup(false)
+	ok(t, err)
+	alice.Close()
+	nothing("closed")
+	alice, err = crypto.Open("alice", m, s)
+	ok(t, err)
+	if alice.ConfirmSetup() == nil {
+		t.Error("confirmed a key from before the app closed")
+	}
+	nothing("opened again")
+
+	// Confirmed, it survives a failure half way, and a new start.
+	r, err := alice.PrepareSetup(false)
+	ok(t, err)
+	if r.RecoveryKey == first.RecoveryKey {
+		t.Error("a cancelled key came back")
+	}
+	m.sign = errors.New("the server is away")
+	if err := alice.ConfirmSetup(); !errors.Is(err, m.sign) {
+		t.Errorf("confirmed: %v", err)
+	}
+	alice.CancelSetup() // too late: it is published
+	alice.Close()
+	alice, err = crypto.Open("alice", m, s)
+	ok(t, err)
+	m.sign = nil
+	if again, err := alice.PrepareSetup(false); err != nil || again != r {
+		t.Errorf("another key for a set-up that was confirmed: %v", err)
+	}
+	ok(t, alice.ConfirmSetup())
+	state(t, alice, crypto.Verified)
+	other, _ := device(t, k, "alice")
+	_, err = other.Restore(r.RecoveryKey)
+	ok(t, err)
+
+	// A new identity made elsewhere meanwhile is not overwritten.
+	_, err = alice.PrepareSetup(true)
+	ok(t, err)
+	theirs, err := other.Setup(true)
+	ok(t, err)
+	if alice.ConfirmSetup() == nil {
+		t.Error("replaced an identity it never saw")
+	}
+	_, err = alice.Restore(theirs.RecoveryKey)
+	ok(t, err)
+}
