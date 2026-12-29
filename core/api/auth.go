@@ -156,8 +156,16 @@ func (a *Account) complete() bool {
 	return a.ID != "" && a.Username != ""
 }
 
-// Pair redeems a device-pairing code. The client must be for the code's origin and pin.
+// ErrOtherServer refuses a pairing code that is for another server, or another certificate, than the
+// client is.
+var ErrOtherServer = errors.New("this pairing code is for another server")
+
+// Pair redeems a device-pairing code. The client must be for the code's origin and pin; for any
+// other, nothing is sent.
 func (c *Client) Pair(p PairCode, deviceName string) (SignedIn, error) {
+	if c.Origin != p.Origin || c.Pin != p.Pin || c.held != p.Pin {
+		return SignedIn{}, ErrOtherServer
+	}
 	var out struct {
 		Paired bool   `json:"paired"`
 		Token  string `json:"session_token"`

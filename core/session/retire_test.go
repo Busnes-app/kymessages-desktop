@@ -3,7 +3,9 @@ package session
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -205,6 +207,9 @@ func (b *brittle) Save(raw string) error {
 	return b.MemoryVault.Save(raw)
 }
 
+// Clear is one more write.
+func (b *brittle) Clear() error { return b.Save("") }
+
 // Another account takes the place of the saved one. Wherever that stops, the next start has the old
 // account with its files, or the note of its device.
 func TestAnotherAccountNeverLosesTheOldDevice(t *testing.T) {
@@ -271,5 +276,162 @@ func TestAnotherAccountNeverLosesTheOldDevice(t *testing.T) {
 				t.Errorf("the old account's files stay: %v", err)
 			}
 		})
+	}
+}
+
+// An account leaves in one of these ways. While the keyring does not take the note of its device, its
+// files stay, and leaving can be tried again, at once or after a restart.
+func TestFilesStayUntilTheNoteIsSaved(t *testing.T) {
+	const origin = "https://127.0.0.1:1" // nothing answers there
+	leave := map[string]func(*ui) error{
+		"signing out": func(u *ui) error { return u.try("signOut", nil, nil) },
+		"revoked": func(u *ui) error {
+			l, err := u.app.account()
+			if err != nil {
+				return u.try("signOut", nil, nil) // the second try in the same run
+			}
+			u.app.end(l, api.SessionRevoked)
+			if u.saw(`ended "This device was signed out from another device, so its messages were removed."`) {
+				return nil
+			}
+			return errors.New("its messages are said to be still here")
+		},
+		"expired": func(u *ui) error { return u.try("signOut", nil, nil) },
+		"ended here, then signing out": func(u *ui) error {
+			if l, err := u.app.account(); err == nil {
+				u.app.end(l, api.SessionEnded)
+				if u.app.State().Expired == nil {
+					return ErrSignedOut
+				}
+			}
+			return u.try("signOut", nil, nil)
+		},
+	}
+	for way, leave := range leave {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restart %v", way, restart), func(t *testing.T) {
+				vault, dir := &brittle{}, t.TempDir()
+				files := func() (names []string) {
+					_ = filepath.WalkDir(dir+"/accounts", func(path string, d os.DirEntry, err error) error {
+						if err == nil && !d.IsDir() {
+							names = append(names, path)
+						}
+						return nil
+					})
+					return
+				}
+				record := func() (k kept) {
+					raw, _ := vault.Load()
+					_ = json.Unmarshal([]byte(raw), &k)
+					return
+				}
+				u := newUI(t, vault, dir)
+				s := saved{Origin: origin, Account: api.Account{ID: "alice", Username: "alice"}}
+				if way != "expired" {
+					s.Token = "a session token"
+				}
+				kv, err := u.app.keep(&s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c, err := crypto.Open("alice", memserver.NewKeys().As("alice"), &store.Crypto{KV: kv})
+				if err != nil {
+					t.Fatal(err)
+				}
+				device := c.DeviceID()
+				c.Close()
+				if err := u.app.Restore(); err != nil {
+					t.Fatal(err)
+				}
+
+				before := files()
+				vault.at = "refused"
+				if err := leave(u); err == nil || errors.Is(err, ErrSignedOut) {
+					t.Errorf("with a keyring that refuses: %v", err)
+				}
+				if st := u.app.State(); st.SignedIn || st.Expired == nil {
+					t.Errorf("no account to try again with: %+v", st)
+				}
+				for _, f := range before {
+					if _, err := os.Stat(f); err != nil {
+						t.Errorf("a file went before the note was saved: %v", err)
+					}
+				}
+				if k := record(); len(before) == 0 || k.Account.ID != "alice" || !slices.Equal(k.Key, s.Key) {
+					t.Fatalf("%d files, and the keyring has %+v", len(before), k)
+				}
+				vault.at = ""
+				if restart {
+					u.app.Quit()
+					u = newUI(t, vault, dir)
+					if err := u.app.Restore(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := leave(u); err != nil {
+					t.Errorf("the second try: %v", err)
+				}
+				if left := files(); len(left) != 0 {
+					t.Errorf("left %v", left)
+				}
+				if k := record(); k.Origin != "" || len(k.Key) != 0 || !slices.Equal(k.Retire, []retirement{{origin, "alice", device}}) {
+					t.Errorf("the keyring has %+v, want only the note of %s", k, device)
+				}
+				if st := u.app.State(); st.SignedIn || st.Expired != nil {
+					t.Errorf("after it: %+v", st)
+				}
+			})
+		}
+	}
+}
+
+// An account whose files cannot be read now is not erased or replaced: its device is not known. One
+// whose files are damaged is, as they will never be readable.
+func TestFilesThatCannotBeReadNowStay(t *testing.T) {
+	const origin = "https://127.0.0.1:1"
+	vault, dir := &MemoryVault{}, t.TempDir()
+	u := newUI(t, vault, dir)
+	alice := saved{Origin: origin, Account: api.Account{ID: "alice"}}
+	kv, err := u.app.keep(&alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := crypto.Open("alice", memserver.NewKeys().As("alice"), &store.Crypto{KV: kv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	folder := u.app.accountDir(origin, "alice")
+	each := func(f func(path string) error) {
+		t.Helper()
+		list, err := os.ReadDir(folder)
+		if err != nil || len(list) == 0 {
+			t.Fatal(len(list), err)
+		}
+		for _, e := range list {
+			if err := f(filepath.Join(folder, e.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	each(func(path string) error { return errors.Join(os.Remove(path), os.Mkdir(path, 0o700)) }) // for root too
+	if err := u.app.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.try("signOut", nil, nil); err == nil {
+		t.Error("erased an account whose device could not be read")
+	}
+	if kv, err := u.app.keep(&saved{Origin: origin, Account: api.Account{ID: "bob"}}); kv != nil || err != nil {
+		t.Errorf("replaced it: %v, %v", kv, err)
+	}
+	if s, err := u.app.load(); err != nil || s == nil || s.Account.ID != "alice" {
+		t.Fatalf("the keyring has %+v, %v", s, err)
+	}
+	each(func(path string) error {
+		return errors.Join(os.Remove(path), os.WriteFile(path, []byte("damaged"), 0o600))
+	})
+	u.call("signOut", nil, nil)
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Errorf("the damaged files stay: %v", err)
 	}
 }
