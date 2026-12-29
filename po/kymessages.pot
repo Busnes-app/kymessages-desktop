@@ -576,6 +576,12 @@ msgstr ""
 msgid "This server uses hosted sign-in, which is not available on Linux yet."
 msgstr ""
 
+msgid "Remove the old account?"
+msgstr ""
+
+msgid "Remove"
+msgstr ""
+
 msgid "End-to-end encrypted chat"
 msgstr ""
 
@@ -599,6 +605,9 @@ msgid "Server address"
 msgstr ""
 
 msgid "Enter a pairing code"
+msgstr ""
+
+msgid "Remove the old account from this device"
 msgstr ""
 
 msgid "Back to Krotri Account"

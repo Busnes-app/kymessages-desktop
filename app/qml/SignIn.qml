@@ -14,6 +14,8 @@ Item {
     property bool busy: false
     property bool recovery: false
     property var server: ({})
+    // An account that has ended while its messages are still on this device.
+    property bool ended: !!Core.state.expired
 
     function run(method, args, done) {
         error = ""
@@ -61,12 +63,31 @@ Item {
         before = step
     }
 
-    Component.onCompleted: {
+    // It is known at once after a session ends, and a moment later when the app starts.
+    Component.onCompleted: offerOld()
+    onEndedChanged: offerOld()
+    function offerOld() {
         const old = Core.state.expired
-        if (old) {
+        if (old && !busy && address.text === "" && (step === "start" || step === "server")) {
             address.text = old.server
             name.text = old.username
             step = "server"
+        }
+    }
+
+    Sheet {
+        id: confirmForget
+        title: i18n("Remove the old account?")
+        Txt { width: parent.width; px: 15; text: i18n("Your messages and keys are removed from this device. To read earlier messages after signing in again, you need another verified device or your recovery key.") }
+        Btn {
+            objectName: "confirmForget"
+            width: parent.width
+            kind: "danger"
+            text: i18n("Remove")
+            onClicked: {
+                confirmForget.close()
+                root.run("signOut", {}, () => { address.text = ""; name.text = ""; root.notice = "" })
+            }
         }
     }
 
@@ -145,6 +166,7 @@ Item {
                 }
                 Btn { id: next; objectName: "continue"; width: parent.width; text: i18n("Continue"); busy: root.busy; enabled: !busy && address.text.trim() !== ""; onClicked: root.check() }
                 Btn { objectName: "usePairing"; width: parent.width; kind: "plain"; text: i18n("Enter a pairing code"); onClicked: { root.error = ""; root.step = "pair" } }
+                Btn { objectName: "forget"; visible: root.ended; width: parent.width; kind: "plain"; text: i18n("Remove the old account from this device"); enabled: !root.busy; onClicked: confirmForget.open() }
                 Btn { objectName: "backToStart"; visible: root.hosted; width: parent.width; kind: "plain"; text: i18n("Back to Krotri Account"); onClicked: { root.error = ""; root.step = "start" } }
             }
             Column {
