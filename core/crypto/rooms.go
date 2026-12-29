@@ -101,7 +101,7 @@ func (e *Engine) CanSend(members []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := e.readers(st, members); err != nil {
+	if _, _, err := e.readers(st, members); err != nil {
 		return err
 	}
 	return e.save(st)
@@ -110,28 +110,58 @@ func (e *Engine) CanSend(members []string) error {
 // readers are the verified devices of members, and the user's other ones, that can get a room key
 // now. A device the server has no usable key for is left out until it has one. It refuses unless
 // this exact device is verified in the same look-up and somebody else, if there is anyone, can read.
-func (e *Engine) readers(st *State, members []string) ([]Target, error) {
+// It pins nobody: targets may rest on first sights in the verdict, which pinReaders takes on.
+func (e *Engine) readers(st *State, members []string) ([]Target, *verdict, error) {
 	if st.Identity == nil {
-		return nil, ErrNotVerified
+		return nil, nil, ErrNotVerified
 	}
 	v, err := e.judge(st, members)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	v.commit(&st.Trust)
 	if !v.trusted {
-		return nil, errors.Join(ErrNotVerified, e.save(st))
+		return nil, nil, errors.Join(ErrNotVerified, e.save(st))
 	}
-	var targets []Target
-	for _, t := range v.targets {
-		if _, waiting := st.Trust.Pending[t.UserID]; !waiting && t != e.device &&
-			pinDevice(st, t.UserID, t.DeviceID, t.Curve25519, t.Ed25519) {
-			targets = append(targets, t)
-		}
-	}
+	targets := e.keyTargets(st, v)
 	if err := e.openOlm(st, targets); err != nil {
+		return nil, nil, err
+	}
+	reached, err := e.someone(st, targets, members)
+	return reached, v, err
+}
+
+// pinReaders pins everyone the check of a message that goes ahead saw for the first time, in one
+// write, and then the devices that get its key. It returns the ones that still may.
+func (e *Engine) pinReaders(st *State, v *verdict, targets []Target, members []string) ([]Target, error) {
+	if err := e.pinSights(st, v, members); err != nil {
 		return nil, err
 	}
+	if !v.trusted {
+		return nil, errors.Join(ErrNotVerified, e.save(st))
+	}
+	still := e.keyTargets(st, v)
+	targets, err := e.someone(st, slices.DeleteFunc(targets, func(t Target) bool { return !slices.Contains(still, t) }), members)
+	for _, t := range targets {
+		pinDevice(st, t.UserID, t.DeviceID, t.Curve25519, t.Ed25519)
+	}
+	return targets, err
+}
+
+// keyTargets are v's targets but this device, without any that show other keys than their pinned ones.
+func (e *Engine) keyTargets(st *State, v *verdict) []Target {
+	var out []Target
+	for _, t := range v.targets {
+		if _, waiting := st.Trust.Pending[t.UserID]; !waiting && t != e.device &&
+			matchesPin(st, t.UserID, t.DeviceID, t.Curve25519, t.Ed25519) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// someone returns the targets with an Olm session, or says why nobody else in the room is one.
+func (e *Engine) someone(st *State, targets []Target, members []string) ([]Target, error) {
 	another := func(t Target) bool { return t.UserID != e.userID }
 	found := slices.ContainsFunc(targets, another)
 	targets = slices.DeleteFunc(targets, func(t Target) bool { return latestOlm(st, t.Curve25519) == "" })
@@ -156,7 +186,7 @@ func (e *Engine) readers(st *State, members []string) ([]Target, error) {
 
 // Encrypt encrypts in for the verified devices of members (and the user's own), starting a new
 // Megolm session after 100 messages, 7 days, or when anyone who had the key left. It refuses when
-// readers does.
+// readers does, and then pins nobody.
 func (e *Engine) Encrypt(roomID string, members []string, in Inner) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -164,7 +194,7 @@ func (e *Engine) Encrypt(roomID string, members []string, in Inner) (string, err
 	if err != nil {
 		return "", err
 	}
-	targets, err := e.readers(st, members)
+	targets, v, err := e.readers(st, members)
 	if err != nil {
 		return "", err
 	}
@@ -180,6 +210,9 @@ func (e *Engine) Encrypt(roomID string, members []string, in Inner) (string, err
 		}
 	}
 
+	if targets, err = e.pinReaders(st, v, targets, members); err != nil {
+		return "", err
+	}
 	out, group, ownKey, own, err := e.outbound(st, roomID, targets)
 	if err != nil {
 		return "", err
@@ -488,24 +521,27 @@ func (e *Engine) Receive() (int, error) {
 		if len(mail) == 0 {
 			break
 		}
-		judge, err := e.senders(st, mail)
+		v, err := e.senders(st, mail)
 		if err != nil {
+			return n, err
+		}
+		b := e.openBatch(st, mail, v)
+		if v != nil && len(b.vouched) > 0 {
+			// Senders whose own mail opened may be pinned. The batch is then opened again from the
+			// state before it, under what the pins say now.
+			if err := e.pinSights(st, v, b.vouched); err != nil {
+				return n, err
+			}
+			b = e.openBatch(st, mail, v)
+		}
+		n += b.stored
+		spent = spent || b.spent
+		if err := e.save(b.st); err != nil {
 			return n, err
 		}
 		var ids []int64
 		for _, m := range mail {
 			ids = append(ids, m.ID)
-			// Mail works on a copy, so that refused mail leaves nothing behind.
-			next := st.forMail()
-			got, pre := e.openMail(next, m, judge)
-			spent = spent || pre
-			if got {
-				st = next
-				n++
-			}
-		}
-		if err := e.save(st); err != nil {
-			return n, err
 		}
 		if err := e.server.AckToDevice(e.device.DeviceID, ids); err != nil {
 			return n, err
@@ -520,61 +556,69 @@ func (e *Engine) Receive() (int, error) {
 	return n, nil
 }
 
-type senders struct {
-	tenant  string
-	trusted []Target
-	masters map[string]*hybridsig.PublicKey // pinned, with no change pending
-}
-
-func (e *Engine) senders(st *State, mail []InMail) (senders, error) {
-	var out senders
+// senders looks up who sent mail. Only a verified device pins, so an unverified one gets no verdict.
+func (e *Engine) senders(st *State, mail []InMail) (*verdict, error) {
+	if st.Identity == nil {
+		return nil, nil
+	}
 	var users []string
 	for _, m := range mail {
 		if m.SenderUserID != "" && !slices.Contains(users, m.SenderUserID) {
 			users = append(users, m.SenderUserID)
 		}
 	}
-	// Only a verified device pins, so an unverified one keeps no first sight of anyone.
-	if st.Identity == nil {
-		return out, nil
-	}
 	v, err := e.judge(st, users)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
 	v.commit(&st.Trust)
-	out = senders{v.tenant, v.targets, map[string]*hybridsig.PublicKey{}}
-	for _, b := range v.batches {
-		for uid, rec := range b.MasterKeys {
-			if _, waiting := st.Trust.Pending[uid]; waiting {
-				continue
-			}
-			if pub, err := parseMaster(rec.MasterKey); err == nil && fingerprintHex(pub) == st.Trust.Pins[uid] {
-				out.masters[uid] = pub
-			}
-		}
-	}
-	return out, nil
+	return v, nil
 }
 
-func (s senders) vouchFor(st *State, user string, d DeviceKeys) bool {
-	if _, waiting := st.Trust.Pending[user]; waiting {
-		return false
-	}
-	for _, t := range s.trusted {
-		if t.UserID == user && t.DeviceID == d.DeviceID && t.Curve25519 == d.Curve25519 && t.Ed25519 == d.Ed25519 {
-			return true
+// batch is what opening one page of mail came to.
+type batch struct {
+	st     *State // with the mail's keys
+	stored int
+	spent  bool // one of our one-time keys was used
+	// vouched are senders seen for the first time whose mail opened and came from a device of theirs.
+	vouched []string
+}
+
+// openBatch opens mail on copies of st, so that refused mail, or a batch opened again, leaves
+// nothing behind.
+func (e *Engine) openBatch(st *State, mail []InMail, v *verdict) batch {
+	b := batch{st: st}
+	for _, m := range mail {
+		next := b.st.forMail()
+		got, vouched, pre := e.openMail(next, m, v)
+		b.spent = b.spent || pre
+		if !got {
+			continue
+		}
+		b.st = next
+		b.stored++
+		if u := m.SenderUserID; vouched && !slices.Contains(b.vouched, u) && (v.sights[u] != "" || v.bots[u] != "") {
+			b.vouched = append(b.vouched, u)
 		}
 	}
-	// A device removed since it sent this is judged by the cross-signature it had.
-	pub := s.masters[user]
-	return pub != nil && crossSigned(s.tenant, user, d, pub, st.Trust.PQ[devKey(user, d.DeviceID)])
+	return b
+}
+
+// vouchFor reports whether d is on its user's current signed list with the keys shown. Mail from a
+// device that has been removed since stays readable, and its key is not a verified one.
+func (v *verdict) vouchFor(st *State, user string, d DeviceKeys) bool {
+	if _, waiting := st.Trust.Pending[user]; waiting || v == nil {
+		return false
+	}
+	return slices.ContainsFunc(v.targets, func(t Target) bool {
+		return t.UserID == user && t.DeviceID == d.DeviceID && t.Curve25519 == d.Curve25519 && t.Ed25519 == d.Ed25519
+	})
 }
 
 // openMail stores the room key in m, if it is one from the device it names. The caller drops st
 // unless it was stored. The server supplies the sender's keys, so they are pinned only when the
-// sender's master key vouches for them; a key from any other device is kept as unverified.
-func (e *Engine) openMail(st *State, m InMail, judge senders) (stored, pre bool) {
+// sender's identity vouches for them now; a key from any other device is kept as unverified.
+func (e *Engine) openMail(st *State, m InMail, v *verdict) (stored, vouched, pre bool) {
 	var c olmMail
 	d := m.SenderKeys
 	if m.Type != roomKeyV1 || json.Unmarshal([]byte(m.Content), &c) != nil || c.Algorithm != "olm.v1" ||
@@ -582,36 +626,36 @@ func (e *Engine) openMail(st *State, m InMail, judge senders) (stored, pre bool)
 		d.DeviceID != m.SenderDeviceID || d.Curve25519 != c.SenderKey ||
 		!vodo.VerifyEd25519(d.Ed25519, deviceSelfText(m.SenderUserID, d.DeviceID, d.Curve25519, d.Ed25519), d.Signature) ||
 		!matchesPin(st, m.SenderUserID, d.DeviceID, d.Curve25519, d.Ed25519) {
-		return false, false
+		return false, false, false
 	}
 	text, pre, err := e.olmDecrypt(st, d.Curve25519, *c.Type, c.Body)
 	if err != nil {
-		return false, pre
+		return false, false, pre
 	}
 	var p olmPlain
 	if json.Unmarshal([]byte(text), &p) != nil ||
 		p.SenderUserID != m.SenderUserID || p.SenderDeviceID != d.DeviceID || p.SenderEd25519 != d.Ed25519 ||
 		p.RecipientUserID != e.userID || p.RecipientDeviceID != e.device.DeviceID || p.RecipientEd25519 != e.device.Ed25519 ||
 		p.Content.RoomID == "" || p.Content.SessionID == "" || p.Content.DeviceID != d.DeviceID {
-		return false, pre
+		return false, false, pre
 	}
 	key := p.Content.SessionKey
 	if p.Type == roomKeyV2 {
 		if key, err = e.openSealedKey(st, m.SenderUserID, d, p.Content); err != nil {
-			return false, pre
+			return false, false, pre
 		}
 	} else if p.Type != roomKeyV1 {
-		return false, pre
+		return false, false, pre
 	}
 	rec, sid, err := e.newInbound(key)
 	if err != nil || sid != p.Content.SessionID {
-		return false, pre
+		return false, false, pre
 	}
 	rec.RoomID, rec.SenderUser, rec.SenderDevice, rec.SenderKey = p.Content.RoomID, m.SenderUserID, d.DeviceID, d.Curve25519
-	if rec.Verified = judge.vouchFor(st, m.SenderUserID, d); rec.Verified {
+	if rec.Verified = v.vouchFor(st, m.SenderUserID, d); rec.Verified {
 		pinDevice(st, m.SenderUserID, d.DeviceID, d.Curve25519, d.Ed25519)
 	}
-	return storeInbound(st, devKey(d.Curve25519, sid), rec), pre
+	return storeInbound(st, devKey(d.Curve25519, sid), rec), rec.Verified, pre
 }
 
 func (e *Engine) openSealedKey(st *State, user string, d DeviceKeys, c roomKeyContent) (string, error) {

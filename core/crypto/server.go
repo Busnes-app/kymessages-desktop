@@ -144,7 +144,7 @@ type KeyServer interface {
 	SendToDevice(deviceID string, mail []OutMail) error
 	FetchToDevice(deviceID string) ([]InMail, error)
 	AckToDevice(deviceID string, ids []int64) error
-	DeleteDevice(deviceID string) error
+	DeleteDevice(deviceID string) error // no error if it is gone already
 
 	Master() (MasterAnswer, error)
 	PutMaster(MasterWrite) (version int64, err error)
