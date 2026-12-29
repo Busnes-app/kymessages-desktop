@@ -308,16 +308,19 @@ msgstr ""
 msgid "I saved my recovery key"
 msgstr ""
 
-msgid ""
-"Your recovery key was hidden when you left this page, and it cannot be shown "
-"again. If you did not save it, start over with new keys now."
-msgstr ""
-
-msgid "Start over with new keys"
-msgstr ""
-
 #. --- Setting up ---
 msgid "Setting up…"
+msgstr ""
+
+msgid "Try again"
+msgstr ""
+
+msgid ""
+"Your recovery key was hidden when you left this page, so nothing was "
+"changed. Start again when you can save it."
+msgstr ""
+
+msgid "OK"
 msgstr ""
 
 msgid "Set up encryption"
