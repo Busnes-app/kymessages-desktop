@@ -999,6 +999,12 @@ func (e *Engine) Edit(room, id, text string, from int64) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
+	if m.stale { // a newer version was shown before, so it is there to be read
+		w, err := e.server.Message(room, id)
+		if m, err = e.posted(room, id, w, err); err != nil {
+			return Message{}, err
+		}
+	}
 	if text = strings.TrimSpace(text); text == "" && len(m.Files) == 0 {
 		return Message{}, errors.New("write a message first")
 	}
