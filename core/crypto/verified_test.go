@@ -293,6 +293,55 @@ func TestSomebodyMustBeAbleToRead(t *testing.T) {
 	read(t, carol, "m3", "alice", next, "with dave")
 }
 
+// Looking at a safety number keeps nothing of a key seen for the first time. Saying that the numbers
+// match keeps exactly the key that was shown, with the mark, in one write.
+func TestLookingAtASafetyNumberPinsNobody(t *testing.T) {
+	k := memserver.NewKeys()
+	alice, m, s := onMoody(t, k, "alice")
+	_, err := alice.Setup(false)
+	ok(t, err)
+	bob, _ := verified(t, k, "bob")
+	look := func(is bool) crypto.ContactKey {
+		t.Helper()
+		keys, err := alice.ContactKeys([]string{"alice", "bob"})
+		ok(t, err)
+		if len(keys) != 1 || keys[0].UserID != "bob" || !keys[0].Checked || keys[0].Verified != is || len(keys[0].SafetyNumber) != 71 {
+			t.Fatalf("contacts %+v", keys)
+		}
+		return keys[0]
+	}
+	first := look(false)
+	pins(t, s, "alice")
+	_, err = bob.Setup(true)
+	ok(t, err)
+	second := look(false)
+	if second.Fingerprint == first.Fingerprint {
+		t.Fatal("still shows the key from before")
+	}
+	pins(t, s, "alice")
+	if ch, err := alice.PendingChanges(); err != nil || len(ch) != 0 {
+		t.Errorf("a key that was only looked at counts as changed: %v, %v", ch, err)
+	}
+
+	if err := alice.MarkVerified("bob", first.Fingerprint, true); err == nil {
+		t.Error("marked a key the user is not shown any more")
+	}
+	if err := alice.MarkVerified("bob", second.Fingerprint, false); err == nil {
+		t.Error("took back a mark that was never there")
+	}
+	pins(t, s, "alice")
+	if m.putPins != 0 {
+		t.Errorf("shared the pins %d times before anything was decided", m.putPins)
+	}
+	ok(t, alice.MarkVerified("bob", second.Fingerprint, true))
+	pins(t, s, "alice", "bob")
+	if m.putPins != 1 {
+		t.Errorf("shared the pins %d times", m.putPins)
+	}
+	look(true)
+	read(t, bob, "m1", "alice", send(t, alice, "we compared", "bob"), "we compared")
+}
+
 func edit(t *testing.T, e *crypto.Engine, id, body string, from int64, members ...string) string {
 	t.Helper()
 	ct, err := e.Encrypt(room, members, crypto.Inner{Type: "edit", Body: &body, MessageID: id, Revision: from})
