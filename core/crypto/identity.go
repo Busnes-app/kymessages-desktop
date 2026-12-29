@@ -160,18 +160,79 @@ func (e *Engine) listed(m *OwnMaster, pub *hybridsig.PublicKey) (bool, error) {
 	return m.DeviceList != nil && slices.Contains(m.DeviceList.DeviceIDs, e.device.DeviceID), nil
 }
 
-// SetupResult carries the recovery key, which is shown once and never stored after Setup returns.
+// SetupResult carries the recovery key, which is for showing once.
 type SetupResult struct {
 	RecoveryKey string `json:"recovery_key"`
 	Fingerprint string `json:"fingerprint"`
 }
 
-// Setup creates the user's identity on their first device, or (reset) replaces it. A setup that
-// failed half way resumes with the same secrets.
+// Setup is PrepareSetup and ConfirmSetup in one, for the demo and tests, where nobody has to write
+// the recovery key down.
 func (e *Engine) Setup(reset bool) (SetupResult, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	r, err := e.prepareSetup(reset)
+	if err == nil {
+		err = e.confirmSetup()
+	}
+	if err != nil {
+		return SetupResult{}, err
+	}
+	return r, nil
+}
+
+// PrepareSetup makes an identity for the user's first device, or (reset) one to replace theirs, and
+// returns its recovery key to show. Nothing is published or stored until ConfirmSetup: the user has
+// to have saved the key first. A set-up that was confirmed and failed half way gives its key again.
+func (e *Engine) PrepareSetup(reset bool) (SetupResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.prepareSetup(reset)
+}
+
+// CancelSetup forgets an identity that was prepared and not confirmed.
+func (e *Engine) CancelSetup() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.dropPrepared()
+}
+
+// ConfirmSetup publishes the prepared identity: the user has saved its recovery key. After an error
+// it can be called again, also when the app was started anew, and goes on where it stopped.
+func (e *Engine) ConfirmSetup() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.confirmSetup()
+}
+
+func (e *Engine) dropPrepared() {
+	if p := e.prepared; p != nil {
+		clear(p.MasterSeed)
+		clear(p.BackupSeed)
+		clear(p.RecoverySecret)
+		e.prepared = nil
+	}
+}
+
+// at compares p with the identity the server shows: whether p is that one already, and otherwise
+// whether p can still be published after it.
+func (p *PendingSetup) at(ans MasterAnswer) (published, fits bool) {
+	if p == nil || p.TenantID != ans.TenantID {
+		return false, false
+	}
+	if ans.Master == nil {
+		return false, p.ExpectedVersion == 0
+	}
+	if ans.Master.Version == p.ExpectedVersion+1 {
+		k, err := e2eeid.MasterFromSeed(p.MasterSeed)
+		return err == nil && publicText(k) == ans.Master.MasterKey.MasterKey, false
+	}
+	return false, ans.Master.Version == p.ExpectedVersion
+}
+
+func (e *Engine) prepareSetup(reset bool) (SetupResult, error) {
 	var none SetupResult
+	e.dropPrepared()
 	st, err := e.load()
 	if err != nil {
 		return none, err
@@ -181,14 +242,7 @@ func (e *Engine) Setup(reset bool) (SetupResult, error) {
 		return none, err
 	}
 	p := st.PendingSetup
-	if p != nil && p.TenantID != ans.TenantID {
-		p = nil
-	}
-	published := false
-	if p != nil && ans.Master != nil && ans.Master.Version == p.ExpectedVersion+1 {
-		k, err := e2eeid.MasterFromSeed(p.MasterSeed)
-		published = err == nil && publicText(k) == ans.Master.MasterKey.MasterKey
-	}
+	published, fits := p.at(ans)
 	if !published {
 		var expected int64
 		if ans.Master != nil {
@@ -206,38 +260,73 @@ func (e *Engine) Setup(reset bool) (SetupResult, error) {
 		if !plausible(expected, known) {
 			return none, identityErr("The server named an unusable identity version. Nothing was changed.")
 		}
-		if p == nil || p.ExpectedVersion != expected {
+		if !fits {
 			if p, err = newSetup(ans.TenantID, expected); err != nil {
 				return none, err
 			}
-			st.PendingSetup = p
-			if err := e.save(st); err != nil {
-				return none, err
-			}
+			e.prepared = p
 		}
 	}
-
-	defer clear(p.RecoverySecret) // a set-up to resume is read from the store again
+	if e.prepared == nil {
+		defer clear(p.RecoverySecret) // it was confirmed, and is in the store
+	}
 	priv, err := e2eeid.MasterFromSeed(p.MasterSeed)
 	if err != nil {
 		return none, err
 	}
+	text, err := e2eeid.FormatRecoveryKey(p.RecoverySecret)
+	return SetupResult{text, fingerprintHex(priv.Public())}, err
+}
+
+func (e *Engine) confirmSetup() error {
+	st, err := e.load()
+	if err != nil {
+		return err
+	}
+	p := e.prepared
+	if p == nil {
+		p = st.PendingSetup
+	}
+	if p == nil {
+		return errors.New("there is no new recovery key to confirm; start again")
+	}
+	ans, err := e.server.Master()
+	if err != nil {
+		return err
+	}
+	published, fits := p.at(ans)
+	if !published && !fits {
+		e.dropPrepared()
+		return identityErr("This account's encryption changed in the meantime. Nothing was published, and this recovery key opens nothing; start again.")
+	}
+	if e.prepared != nil {
+		st.PendingSetup = p
+		if err := e.save(st); err != nil {
+			return err
+		}
+		e.prepared = nil
+	}
+	defer clear(p.RecoverySecret) // a set-up to resume is read from the store again
+	priv, err := e2eeid.MasterFromSeed(p.MasterSeed)
+	if err != nil {
+		return err
+	}
 	backup, err := xwing.FromSeed(p.BackupSeed)
 	if err != nil {
-		return none, err
+		return err
 	}
 	version := p.ExpectedVersion + 1
 	if !published {
 		w, err := e.masterWrite(p, priv, backup)
 		if err != nil {
-			return none, err
+			return err
 		}
 		got, err := e.server.PutMaster(w)
 		if err != nil {
-			return none, err
+			return err
 		}
 		if got != version {
-			return none, identityErr("The server stored the encryption identity at another version.")
+			return identityErr("The server stored the encryption identity at another version.")
 		}
 	}
 	id := &Identity{
@@ -247,17 +336,13 @@ func (e *Engine) Setup(reset bool) (SetupResult, error) {
 	e.take(st, id)
 	// Stored before listing this device, so a failure there loses nothing.
 	if err := e.save(st); err != nil {
-		return none, err
+		return err
 	}
 	if err := e.enlist(st, id); err != nil {
-		return none, err
-	}
-	text, err := e2eeid.FormatRecoveryKey(p.RecoverySecret)
-	if err != nil {
-		return none, err
+		return err
 	}
 	st.PendingSetup = nil
-	return SetupResult{text, id.Fingerprint}, e.save(st)
+	return e.save(st)
 }
 
 func newSetup(tenant string, expected int64) (*PendingSetup, error) {
@@ -367,6 +452,12 @@ func (e *Engine) adopt(ans MasterAnswer, masterSeed, backupSeed []byte, wantFP s
 	if err != nil {
 		return 0, err
 	}
+	// The recovery key and the signatures of an identity from before a reset stay good, so only what
+	// this device holds tells that the server shows an old one.
+	if old := st.Identity; old != nil && old.TenantID == ans.TenantID &&
+		(m.Version < old.Version || (m.Version == old.Version && fp != old.Fingerprint)) {
+		return 0, identityErr("The server shows an older encryption identity than the one this device holds. Nothing was changed.")
+	}
 	id := &Identity{
 		TenantID: ans.TenantID, Version: m.Version, MasterKey: m.MasterKey.MasterKey, Fingerprint: fp,
 		MasterSeed: masterSeed, BackupKey: m.BackupKey.PublicKey, BackupSeed: backupSeed, BackupGeneration: m.BackupGeneration,
@@ -473,11 +564,21 @@ func (e *Engine) enlist(st *State, id *Identity) error {
 	if err := e.signSelf(id); err != nil {
 		return err
 	}
-	return e.editList(st, id, true)
+	return e.editList(st, id, func(ids []string) []string {
+		if !slices.Contains(ids, e.device.DeviceID) {
+			ids = append(ids, e.device.DeviceID)
+			slices.Sort(ids)
+		}
+		return ids
+	})
 }
 
-// unlist takes this device off the signed device list.
-func (e *Engine) unlist(st *State, id *Identity) error { return e.editList(st, id, false) }
+// unlist takes devices off the signed device list.
+func (e *Engine) unlist(st *State, id *Identity, devices []string) error {
+	return e.editList(st, id, func(ids []string) []string {
+		return slices.DeleteFunc(ids, func(d string) bool { return slices.Contains(devices, d) })
+	})
+}
 
 // formerListed reports whether the device this one stands in for is still on the user's list: a
 // device that was taken off does not come back by itself.
@@ -506,15 +607,15 @@ func (e *Engine) ownList(st *State, id *Identity, priv *hybridsig.PrivateKey) (*
 	return m.DeviceList, e.observeList(st, id, m.DeviceList)
 }
 
-// editList puts this device on the signed device list or takes it off, reserving the next epoch
-// before signing it.
-func (e *Engine) editList(st *State, id *Identity, on bool) error {
+// editList signs the device list that edit makes of a copy of the current one, unless it is the
+// same, reserving the next epoch before signing it.
+func (e *Engine) editList(st *State, id *Identity, edit func([]string) []string) error {
 	priv, err := id.master()
 	if err != nil {
 		return err
 	}
 	for range listAttempts {
-		done, err := e.editListOnce(st, id, priv, on)
+		done, err := e.editListOnce(st, id, priv, edit)
 		if done || (err != nil && !errors.Is(err, ErrConflict)) {
 			return err
 		}
@@ -522,24 +623,19 @@ func (e *Engine) editList(st *State, id *Identity, on bool) error {
 	return ErrConflict
 }
 
-func (e *Engine) editListOnce(st *State, id *Identity, priv *hybridsig.PrivateKey, on bool) (bool, error) {
+func (e *Engine) editListOnce(st *State, id *Identity, priv *hybridsig.PrivateKey, edit func([]string) []string) (bool, error) {
 	l, err := e.ownList(st, id, priv)
 	if err != nil {
 		return false, err
 	}
-	ids := []string{}
+	have := []string{}
 	var expected int64
 	if l != nil {
-		ids, expected = append(ids, l.DeviceIDs...), l.Epoch
+		have, expected = l.DeviceIDs, l.Epoch
 	}
-	if slices.Contains(ids, e.device.DeviceID) == on {
+	ids := edit(append([]string{}, have...))
+	if slices.Equal(ids, have) {
 		return true, nil
-	}
-	if on {
-		ids = append(ids, e.device.DeviceID)
-		slices.Sort(ids)
-	} else {
-		ids = slices.DeleteFunc(ids, func(d string) bool { return d == e.device.DeviceID })
 	}
 	digest := e2eeid.DeviceListDigest(ids)
 	rsig, err := priv.Sign(e2eeid.DomainDeviceListReserve, e2eeid.DeviceListReserveMessage(id.TenantID, e.userID, id.Version, expected, digest))

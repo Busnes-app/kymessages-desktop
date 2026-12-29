@@ -55,8 +55,9 @@ func (id *Identity) master() (*hybridsig.PrivateKey, error) {
 	return e2eeid.MasterFromSeed(id.MasterSeed)
 }
 
-// PendingSetup holds a new identity's secrets from before it is published until this device is
-// listed, so a failure in between loses neither the identity nor its recovery key.
+// PendingSetup holds a new identity's secrets. It is stored from when the user confirmed the
+// recovery key, before the identity is published, until this device is listed, so a failure in
+// between loses neither the identity nor its recovery key.
 type PendingSetup struct {
 	TenantID        string `json:"tenant"`
 	ExpectedVersion int64  `json:"expected_version"`

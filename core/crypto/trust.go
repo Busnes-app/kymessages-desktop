@@ -335,8 +335,8 @@ func markKey(tenant, user, fp string, version int64) string {
 }
 
 // crossSigned checks a device's own signature and its master key's. knownPQ is the X-Wing key the
-// device was seen with before ("" if none). It is also how mail from a device that has since been
-// removed is judged: by the cross-signature it held when it sent.
+// device was seen with before ("" if none). It says nothing about the device list: a device that was
+// removed keeps its signature.
 func crossSigned(tenant, user string, d DeviceKeys, pub *hybridsig.PublicKey, knownPQ string) bool {
 	if !vodo.VerifyEd25519(d.Ed25519, deviceSelfText(user, d.DeviceID, d.Curve25519, d.Ed25519), d.Signature) {
 		return false

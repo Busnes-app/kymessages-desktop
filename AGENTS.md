@@ -56,6 +56,11 @@ Everything runs in `org.kde.Sdk` 6.11 with its Go and Rust extensions; the host 
   `test-server.sh --tls`, which needs no switch in the app.
 - **Secrets go to the Secret Service or stay in memory.** Never write one to a file or a log. With
   no Secret Service nothing is saved, and the app says so.
+- **A new identity is published only after its recovery key is saved.** `setup` prepares it in memory,
+  `confirmSetup` publishes it, and leaving the page calls `cancelSetup`.
+- **A sign-out that could not remove its device leaves a note.** The keyring keeps the server, user ID and
+  device ID, and nothing else of the account, until a verified device of that account has finished the removal
+  (`retirement` in `core/session/keyring.go`). Every way to erase an account notes its device.
 - **A secret on screen ends with its place.** Passwords, codes and recovery keys are cleared when they
   are sent, cancelled, left, or their window is hidden, and copied with `Core.copy(text, true)`. Add
   each new one to `ui.secretsEndWithTheirPlace`.
