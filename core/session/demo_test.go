@@ -121,10 +121,11 @@ func TestDemo(t *testing.T) {
 		t.Errorf("saved %q", b)
 	}
 	u.call("send", m{"room": r["general"].ID, "text": "a file", "files": []string{save}}, nil)
-	u.call("read", m{"room": r["general"].ID, "seq": 4}, nil)
-	if !u.saw(`unread {"count":1`) {
-		t.Error("the unread count did not fall")
-	}
+	// The mark goes no further than what a sync has fetched, so it is asked for again, as the UI does.
+	u.wait("the unread count to fall", func() bool {
+		u.call("read", m{"room": r["general"].ID, "seq": 4}, nil)
+		return u.saw(`unread {"count":1`)
+	})
 	var hits []chat.Hit
 	u.call("search", m{"query": "x.txt"}, &hits)
 	if len(hits) != 1 {
