@@ -59,6 +59,12 @@ int main(int argc, char* argv[])
     ui.click(QStringLiteral("actReply"));
     shot("reply");
     ui.key(Qt::Key_Escape);
+    // States the demo does not reach by itself.
+    if (QObject* conversation = ui.wait(QStringLiteral("conversation"))) {
+        conversation->setProperty("conflict", QVariantMap{{QStringLiteral("now"), QStringLiteral("Thanks, all green on the phone too.")}, {QStringLiteral("edited"), 1}});
+        shot("conflict");
+        conversation->setProperty("conflict", QVariant::fromValue(nullptr));
+    }
     ui.click(QStringLiteral("verifyKeys"));
     ui.wait(QStringLiteral("safetyNumber"));
     shot("verify");
@@ -80,6 +86,19 @@ int main(int argc, char* argv[])
         shot("settings2");
         flick->setProperty("contentY", end);
         shot("settings3");
+        flick->setProperty("contentY", 0);
+    }
+    if (QObject* encryption = ui.wait(QStringLiteral("encryption"))) {
+        const auto put = [&](const char* state, const QString& problem) {
+            encryption->setProperty("status", QVariantMap{{QStringLiteral("state"), QString::fromLatin1(state)}, {QStringLiteral("problem"), problem}, {QStringLiteral("changes"), QVariantList()}});
+        };
+        put("unchecked", QStringLiteral("The server did not answer."));
+        shot("unchecked");
+        put("none", QString());
+        encryption->setProperty("mode", QStringLiteral("first"));
+        shot("first");
+        encryption->setProperty("mode", QStringLiteral("notFirst"));
+        shot("notfirst");
     }
     return 0;
 }
