@@ -36,7 +36,8 @@ type Server interface {
 	Messages(room string, before, after int64, limit int) ([]api.Message, bool, error)
 	Message(room, id string) (api.Message, error)
 	Send(room, ciphertext, replyTo, key string, attachments []string) (api.Message, error)
-	Edit(room, id, ciphertext string) (api.Message, error)
+	// Edit replaces the version last edited at expected (0: never); 409 when another is there now.
+	Edit(room, id, ciphertext string, expected int64) (api.Message, error)
 	Delete(room, id string) error
 	React(room, id, emoji string, on bool) error
 	MarkRead(room string, seq int64) error
@@ -58,27 +59,60 @@ const (
 
 // Message is a message as this device read it.
 type Message struct {
-	ID         string        `json:"id"`
-	RoomID     string        `json:"room"`
-	Seq        int64         `json:"seq"`
-	SenderID   string        `json:"sender"`
-	SenderName string        `json:"sender_name"` // the server's word, not authenticated
-	Body       string        `json:"body"`
-	ReplyTo    string        `json:"reply_to,omitempty"`
-	Created    int64         `json:"created"`
-	Edited     int64         `json:"edited,omitempty"`
-	State      State         `json:"state"`
-	Reason     string        `json:"reason,omitempty"`
-	Vouched    bool          `json:"vouched"` // its key came from a device its sender's identity vouches for
-	Restored   bool          `json:"restored,omitempty"`
-	Files      []crypto.File `json:"files,omitempty"`
-	FilesNote  string        `json:"files_note,omitempty"`
+	ID         string `json:"id"`
+	RoomID     string `json:"room"`
+	Seq        int64  `json:"seq"`
+	SenderID   string `json:"sender"`
+	SenderName string `json:"sender_name"` // the server's word, not authenticated
+	Body       string `json:"body"`
+	ReplyTo    string `json:"reply_to,omitempty"`
+	Created    int64  `json:"created"`
+	Edited     int64  `json:"edited,omitempty"`
+	State      State  `json:"state"`
+	Reason     string `json:"reason,omitempty"`
+	Vouched    bool   `json:"vouched"` // its key came from a device its sender's identity vouches for
+	Restored   bool   `json:"restored,omitempty"`
+	// Version is what was read; text kept from before versions counts as the original.
+	Version crypto.Version `json:"version,omitzero"`
+	Older   bool           `json:"older,omitempty"` // Failed, because a newer version was shown before
+	// Looked is when the server says a copy was edited that was read and not taken over this one,
+	// so that it is not fetched again on every sync.
+	Looked    *int64        `json:"looked,omitempty"`
+	Files     []crypto.File `json:"files,omitempty"`
+	FilesNote string        `json:"files_note,omitempty"`
 	// Reactions are not encrypted: the server sees them.
 	Reactions []api.Reaction `json:"reactions,omitempty"`
 	// Provenance is what an edit of this message must carry; nil when it cannot be edited here.
 	Provenance *provenance `json:"provenance,omitempty"`
 	// Wire is kept only while something in the message still waits for a key.
 	Wire *api.Message `json:"wire,omitempty"`
+
+	stale bool // held text older than what was shown before: fetch it again
+}
+
+func (m Message) proven() bool { return m.Vouched || m.Restored }
+
+// older is m without the content that must not be shown.
+func (m Message) older() Message {
+	return Message{ID: m.ID, RoomID: m.RoomID, Seq: m.Seq, SenderID: m.SenderID, SenderName: m.SenderName, Created: m.Created,
+		Edited: m.Edited, Looked: m.Looked, Reactions: m.Reactions, State: Failed, Older: true, Reason: crypto.ErrOlder.Error()}
+}
+
+// view is a held message as it may be shown now, sharing nothing with the cache: the cache may
+// be behind the record of versions shown.
+func (e *Engine) view(m *Message) (Message, error) {
+	if m.State == Read {
+		kept, err := e.crypto.Shown(m.RoomID, m.SenderID, m.ID)
+		if err != nil {
+			return Message{}, err
+		}
+		if !crypto.MayShow(kept, m.Version) {
+			old := m.older().clone()
+			old.stale = true
+			return old, nil
+		}
+	}
+	return m.clone(), nil
 }
 
 // index is everything about the account but its messages.
@@ -354,7 +388,11 @@ func (e *Engine) Page(room string) (Page, error) {
 	}
 	p := Page{Messages: make([]Message, 0, len(msgs)), More: e.idx.More[room], Synced: e.idx.Synced[room]}
 	for _, m := range msgs {
-		p.Messages = append(p.Messages, m.clone())
+		now, err := e.view(m)
+		if err != nil {
+			return Page{}, err
+		}
+		p.Messages = append(p.Messages, now)
 	}
 	slices.SortFunc(p.Messages, func(a, b Message) int { return cmp.Or(cmp.Compare(a.Seq, b.Seq), cmp.Compare(a.ID, b.ID)) })
 	return p, nil
@@ -377,7 +415,10 @@ func (e *Engine) Last(room string) *Message {
 	if last == nil {
 		return nil
 	}
-	out := last.clone()
+	out, err := e.view(last)
+	if err != nil {
+		return nil
+	}
 	return &out
 }
 
@@ -574,7 +615,7 @@ func (e *Engine) refresh(m Message, states map[string]api.MessageState) (now Mes
 	if !known || s.Deleted || s.RoomID != m.RoomID {
 		return tombstone(m), true, nil
 	}
-	if s.EditedAt != m.Edited {
+	if m.stale || (s.EditedAt != m.Edited && (m.Looked == nil || s.EditedAt != *m.Looked)) {
 		w, err := e.server.Message(m.RoomID, m.ID)
 		var refused *api.Error
 		if err != nil && !errors.As(err, &refused) {
@@ -591,15 +632,52 @@ func tombstone(m Message) Message {
 	return Message{ID: m.ID, RoomID: m.RoomID, Seq: m.Seq, SenderID: m.SenderID, SenderName: m.SenderName, Created: m.Created, State: Deleted}
 }
 
-// merge puts updates into msgs, never undoing a deletion or a newer edit. The caller holds mu.
+// wins reports whether the copy next takes the place of held.
+func wins(held, next Message) bool {
+	switch {
+	case held.State == Deleted || next.SenderID != held.SenderID: // a message never changes its sender
+		return false
+	case next.State == Deleted:
+		return true
+	case held.State == Read && next.State == Read:
+		if next.Version == held.Version {
+			if next.proven() != held.proven() {
+				return next.proven()
+			}
+			return next.Edited >= held.Edited
+		}
+		return crypto.Replaces(held.Version, held.proven(), next.Version, next.proven())
+	case held.State == Read:
+		return !next.Older && next.Edited > held.Edited
+	case held.Older && next.State == Read:
+		return true
+	}
+	return next.Edited >= held.Edited
+}
+
+// merge puts updates into msgs, never undoing a deletion or a newer version. The caller holds mu.
 func (e *Engine) merge(msgs map[string]*Message, updates []Message) (changed bool) {
 	for _, u := range updates {
 		if e.gone[u.ID] {
 			u = tombstone(u)
 		}
-		old := msgs[u.ID]
-		if old != nil && (old.State == Deleted || (u.State != Deleted && u.Edited < old.Edited) || same(*old, u)) {
-			continue
+		if old := msgs[u.ID]; old != nil {
+			if shown, err := e.view(old); err != nil || !wins(shown, u) {
+				if old.State == Deleted {
+					continue
+				}
+				kept := *old
+				if u.Edited != old.Edited {
+					kept.Looked = &u.Edited
+				}
+				if u.SenderID == old.SenderID && u.Edited >= old.Edited {
+					kept.Reactions = u.Reactions
+				}
+				u = kept
+			}
+			if same(*old, u) {
+				continue
+			}
 		}
 		msgs[u.ID] = &u
 		changed = true
@@ -625,34 +703,40 @@ func (e *Engine) open(room string, w api.Message) Message {
 	}
 	fail := func(reason string) Message { m.State, m.Reason = Failed, reason; return m }
 	if !w.Encrypted() {
+		if kept, err := e.crypto.Shown(room, w.SenderID, w.ID); err == nil && !crypto.MayShow(kept, crypto.Version{}) {
+			return m.older()
+		}
 		return fail("This message is not encrypted, so it is not shown.")
 	}
-	got, err := e.crypto.Decrypt(w.ID, room, w.SenderID, w.Body)
+	var c content
 	var waiting *crypto.WaitingError
+	got, err := e.crypto.DecryptWhole(w.ID, room, w.SenderID, w.Body, func(got crypto.Opened) (err error) {
+		var original *crypto.Inner
+		var originalErr error
+		if accept, needed := needsOriginal(got.Inner); needed && w.OriginalBody != "" {
+			var o crypto.Opened
+			if o, originalErr = e.crypto.DecryptFirst(w.ID, room, w.SenderID, w.OriginalBody, accept); originalErr == nil {
+				original = &o.Inner
+			}
+		}
+		c, err = readFiles(got.Inner, w, original, originalErr)
+		if err == nil && errors.As(originalErr, &waiting) {
+			m.Wire = &w
+		}
+		return err
+	})
 	var refused *crypto.MessageError
 	switch {
+	case errors.Is(err, crypto.ErrOlder):
+		return m.older()
 	case errors.As(err, &refused):
 		return fail(refused.Error())
 	case err != nil: // a missing key, or storage that may work next time
 		m.State, m.Wire = Waiting, &w
 		return m
 	}
-	var original *crypto.Inner
-	var originalErr error
-	if accept, needed := needsOriginal(got.Inner); needed && w.OriginalBody != "" {
-		var o crypto.Opened
-		if o, originalErr = e.crypto.DecryptIf(w.ID, room, w.SenderID, w.OriginalBody, accept); originalErr == nil {
-			original = &o.Inner
-		} else if errors.As(originalErr, &waiting) {
-			m.Wire = &w
-		}
-	}
-	c, err := readFiles(got.Inner, w, original, originalErr)
-	if err != nil {
-		return fail(err.Error())
-	}
 	m.State, m.Body, m.ReplyTo = Read, *got.Body, got.ReplyToID
-	m.Vouched, m.Restored = got.Authenticated, got.Restored
+	m.Vouched, m.Restored, m.Version = got.Authenticated, got.Restored, got.Version
 	m.Files, m.FilesNote, m.Provenance = c.files, c.note, c.prov
 	return m
 }
@@ -802,7 +886,7 @@ func (e *Engine) MaxUpload() int64 {
 }
 
 // canUpload refuses, before the first upload, a message that could not be sent after the last one.
-func (e *Engine) canUpload(in crypto.Inner, uploads []Upload) error {
+func (e *Engine) canUpload(members []string, in crypto.Inner, uploads []Upload) error {
 	var files []crypto.File
 	for _, u := range uploads {
 		if int64(len(u.Data)) > e.MaxUpload() {
@@ -823,7 +907,7 @@ func (e *Engine) canUpload(in crypto.Inner, uploads []Upload) error {
 	if err := fits(in); err != nil {
 		return err
 	}
-	return e.crypto.CanSend()
+	return e.crypto.CanSend(members)
 }
 
 // Send encrypts and posts a message, with files if there are any.
@@ -843,10 +927,11 @@ func (e *Engine) Send(room, text, replyTo string, uploads []Upload) (Message, er
 	var ids []string
 	if len(uploads) > 0 {
 		in.Type = "attachment"
-		if _, err := e.members(room); err != nil {
+		members, err := e.members(room)
+		if err != nil {
 			return Message{}, err
 		}
-		if err := e.canUpload(in, uploads); err != nil {
+		if err := e.canUpload(members, in, uploads); err != nil {
 			return Message{}, err
 		}
 		var files []crypto.File
@@ -883,13 +968,33 @@ func (e *Engine) held(room, id string) (Message, error) {
 		return Message{}, err
 	}
 	if m := msgs[id]; m != nil {
-		return m.clone(), nil
+		return e.view(m)
 	}
 	return Message{}, errors.New("this message is not on this device")
 }
 
-// Edit replaces the text of one of the user's own messages. Its files stay as they were.
-func (e *Engine) Edit(room, id, text string) (Message, error) {
+// ChangedError reports an edit of a message that is not what it was when the edit began. Nothing
+// was saved; the user decides, and may edit again from Edited.
+type ChangedError struct {
+	Now    string // what the message reads
+	Known  bool   // whether it can be read here
+	Older  bool   // the server has an older version than this device shows
+	Edited int64  // what the next Edit names as from
+}
+
+func (e *ChangedError) Error() string {
+	switch {
+	case e.Older:
+		return "the server has an older version of this message, so your edit was not saved"
+	case !e.Known:
+		return "this message was changed in the meantime, and the change cannot be read here, so your edit was not saved"
+	}
+	return "this message was changed in the meantime, so your edit was not saved"
+}
+
+// Edit replaces the text of one of the user's own messages, as it was when last edited at from.
+// Its files stay as they were. A message that already reads text counts as saved.
+func (e *Engine) Edit(room, id, text string, from int64) (Message, error) {
 	m, err := e.held(room, id)
 	if err != nil {
 		return Message{}, err
@@ -900,16 +1005,41 @@ func (e *Engine) Edit(room, id, text string) (Message, error) {
 	if m.SenderID != e.me || m.State != Read || m.Provenance == nil {
 		return Message{}, errors.New("this message cannot be edited here")
 	}
+	if from != m.Edited && (m.Looked == nil || from != *m.Looked) {
+		return m, changedTo(m, text)
+	}
 	original, err := json.Marshal(m.Provenance)
 	if err != nil {
 		return Message{}, err
 	}
-	ct, err := e.seal(room, crypto.Inner{Type: "edit", Body: &text, ReplyToID: m.ReplyTo, MessageID: id, Original: original})
+	in := crypto.Inner{Type: "edit", Body: &text, ReplyToID: m.ReplyTo, MessageID: id, Original: original, Revision: m.Version.N}
+	ct, err := e.seal(room, in)
 	if err != nil {
 		return Message{}, err
 	}
-	w, err := e.server.Edit(room, id, ct)
-	return e.posted(room, id, w, err)
+	w, err := e.server.Edit(room, id, ct, from)
+	var refused *api.Error
+	if !errors.As(err, &refused) || refused.Status != 409 {
+		return e.posted(room, id, w, err)
+	}
+	if w, err = e.server.Message(room, id); err != nil {
+		return Message{}, err
+	}
+	now, err := e.posted(room, id, w, nil)
+	if err != nil {
+		return Message{}, err
+	}
+	return now, changedTo(now, text)
+}
+
+func changedTo(now Message, text string) error {
+	switch {
+	case now.State == Read && now.Body == text: // only the answer was lost
+		return nil
+	case now.State == Deleted:
+		return errors.New("this message was deleted")
+	}
+	return &ChangedError{Now: now.Body, Known: now.State == Read, Older: now.Older, Edited: now.Edited}
 }
 
 // Delete deletes a message for everyone, and its text and file keys here.

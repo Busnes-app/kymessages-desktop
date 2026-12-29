@@ -8,16 +8,19 @@ Sheet {
     property string room
     property var people: null
     property string error
+    property int asked: 0
 
     function show(id) {
         room = id
-        people = null
-        error = ""
         load()
         open()
     }
     function load() {
+        const n = ++asked
+        people = null // an earlier answer says nothing now
+        error = ""
         Core.call("contacts", { room: room }, (found, failure) => {
+            if (n !== asked) return
             people = found ?? []
             error = failure ? failure.message : ""
         })
@@ -72,11 +75,11 @@ Sheet {
                     width: parent.width
                     spacing: 8
                     Glyph { id: mark; size: 20; name: card.key?.verified ? "shield-check" : "shield-alert"; tint: card.key?.verified ? Theme.success : Theme.warning }
-                    Txt { width: parent.width - 28; text: card.key?.verified ? i18n("You verified %1's key.", card.modelData.name) : i18n("Not verified. Compare this number with %1 in person or on a call you trust.", card.modelData.name) }
+                    Txt { width: parent.width - 28; objectName: "keyVerdict"; text: !card.key?.checked ? i18n("%1's key could not be checked right now. Try again later.", card.modelData.name) : card.key.verified ? i18n("You verified %1's key.", card.modelData.name) : i18n("Not verified. Compare this number with %1 in person or on a call you trust.", card.modelData.name) }
                 }
                 Btn {
                     objectName: "markVerified"
-                    visible: !!card.key
+                    visible: !!card.key?.checked
                     width: parent.width
                     kind: card.key?.verified ? "plain" : "primary"
                     text: card.key?.verified ? i18n("Mark as not verified") : i18n("Mark as verified")

@@ -21,7 +21,7 @@ Kirigami.ApplicationWindow {
     property string place: "chats"
     property string roomId
     property var room: null
-    property bool verified: true
+    property bool verified: true // false once this device is known not to be
     property string ended
     readonly property bool chatting: room !== null && place !== "settings"
     // On a phone an open chat takes the whole window.
@@ -44,7 +44,8 @@ Kirigami.ApplicationWindow {
             if (done) Qt.callLater(done)
         })
     }
-    function loadCrypto() { if (signedIn) Core.call("cryptoStatus", {}, status => { if (status) verified = status.state === "verified" }) }
+    // Without an answer the composer stays: a check that failed says nothing about this device, and sending makes its own.
+    function loadCrypto() { if (signedIn) Core.call("cryptoStatus", {}, status => verified = !["none", "moved", "unverified"].includes(status?.state)) }
     function showSearch() { place = "search"; search.item.focusField() }
     function say(text) { toast.text = text; toastTimer.restart() }
     function goBack() {
