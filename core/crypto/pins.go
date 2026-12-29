@@ -294,9 +294,30 @@ func parsePins(raw []byte) (map[string]Pin, error) {
 func (e *Engine) AcceptChange(c PendingChange) error { return e.pinUpdate(pinWork{accept: &c}) }
 
 // MarkVerified records that the user compared (or no longer vouches for) a colleague's key, if it
-// is still exactly fingerprint. The user's other devices see the mark.
+// is still exactly fingerprint. The user's other devices see the mark. A key seen for the first time
+// is pinned with its mark, in one write.
 func (e *Engine) MarkVerified(user, fingerprint string, verified bool) error {
-	return e.pinUpdate(pinWork{mark: &markWork{user, fingerprint, verified}})
+	return e.update(func(st *State) error {
+		if st.Identity == nil {
+			return ErrNotVerified
+		}
+		v, err := e.verifiedLook(st, []string{user})
+		if err != nil {
+			return err
+		}
+		w := pinWork{mark: &markWork{user, fingerprint, verified}}
+		if verified && v.sights[user] == fingerprint {
+			w.sights = map[string]string{user: fingerprint}
+		}
+		if err := e.syncPins(st, st.Identity, w); err != nil || w.sights == nil {
+			return err
+		}
+		if err := e.decide(st, v); err != nil {
+			return err
+		}
+		v.commit(&st.Trust)
+		return nil
+	})
 }
 
 func (e *Engine) pinUpdate(w pinWork) error {
@@ -308,9 +329,10 @@ func (e *Engine) pinUpdate(w pinWork) error {
 	})
 }
 
-// ContactKeys are the pinned colleagues to compare by safety number. A colleague whose key change
+// ContactKeys are the colleagues' keys to compare by safety number. A colleague whose key change
 // waits is left out: the change is shown instead. It looks users up first, so a member no message
-// was exchanged with yet can be compared too, and only a verified device compares.
+// was exchanged with yet can be compared too, and only a verified device compares. A key seen for
+// the first time is shown and not pinned: that takes a message to them, or MarkVerified.
 func (e *Engine) ContactKeys(users []string) ([]ContactKey, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -325,6 +347,9 @@ func (e *Engine) ContactKeys(users []string) ([]ContactKey, error) {
 	var out []ContactKey
 	for _, uid := range users {
 		p, ok := st.Pins[uid]
+		if !ok {
+			p.Fingerprint, ok = v.sights[uid]
+		}
 		if _, waiting := st.Trust.Pending[uid]; !ok || waiting || uid == e.userID {
 			continue
 		}
