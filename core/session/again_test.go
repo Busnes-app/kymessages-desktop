@@ -14,17 +14,16 @@ import (
 	"github.com/Busnes-app/kymessages-desktop/core/store"
 )
 
-// again is how a test signs in, asks the server for keys, and waits for it to end the old session.
+// again is how a test signs in, and asks the server for keys.
 type again struct {
 	signIn func(*ui)
 	keys   func(*account) crypto.KeyServer
-	ended  func(*ui)
 }
 
 // A sign-out takes the device off the server, and then the keyring refuses, so the account's files
 // stay. The same person signs in again, at once or after a restart: this is a new device, which asks
-// to be verified, and what was kept is still there.
-func signInAgain(t *testing.T, how again, restart bool) {
+// to be verified, and what was kept is still there. lifted: the keyring works again before the restart.
+func signInAgain(t *testing.T, how again, restart, lifted bool) {
 	vault, dir := &brittle{}, t.TempDir()
 	u := newUI(t, vault, dir)
 	how.signIn(u)
@@ -77,11 +76,14 @@ func signInAgain(t *testing.T, how again, restart bool) {
 	if err := u.try("signOut", nil, nil); err == nil {
 		t.Fatal("signed out with a keyring that refuses")
 	}
+	if lifted {
+		vault.at = ""
+	}
 	if restart {
 		u.app.Quit()
 		u = newUI(t, vault, dir)
 		u.call("restore", nil, nil)
-		how.ended(u)
+		u.wait("the sign-in page", func() bool { return !u.app.State().SignedIn })
 	}
 	if s := u.app.State(); s.SignedIn || s.Expired == nil {
 		t.Fatalf("after the refusal: %+v", s)
@@ -141,9 +143,11 @@ func signInAgain(t *testing.T, how again, restart bool) {
 	}
 }
 
+var refusals = map[string]struct{ restart, lifted bool }{"at once": {}, "after a restart": {restart: true}, "after a restart with a keyring that works": {true, true}}
+
 func TestSignInAgainAfterARefusedSignOut(t *testing.T) {
 	const origin = "https://127.0.0.1:1" // nothing answers there: the servers below are in memory
-	for name, restart := range map[string]bool{"at once": false, "after a restart": true} {
+	for name, way := range refusals {
 		t.Run(name, func(t *testing.T) {
 			srv, keys := memserver.NewChat(api.User{ID: "alice", Username: "alice"}), memserver.NewKeys()
 			signInAgain(t, again{
@@ -168,27 +172,19 @@ func TestSignInAgainAfterARefusedSignOut(t *testing.T) {
 					u.wait("the device to register", func() bool { return u.saw("crypto") })
 				},
 				keys: func(*account) crypto.KeyServer { return keys.As("alice") },
-				ended: func(u *ui) {
-					l, err := u.app.account()
-					if err != nil {
-						t.Fatal(err)
-					}
-					u.app.end(l, api.SessionRevoked) // what a server says of a session that was signed out
-				},
-			}, restart)
+			}, way.restart, way.lifted)
 		})
 	}
 }
 
 func TestServerSignInAgainAfterARefusedSignOut(t *testing.T) {
 	server(t)
-	for name, restart := range map[string]bool{"at once": false, "after a restart": true} {
+	for name, way := range refusals {
 		t.Run(name, func(t *testing.T) {
 			signInAgain(t, again{
 				signIn: func(u *ui) { u.signIn("carol") },
 				keys:   func(l *account) crypto.KeyServer { return api.Keys{Client: l.client} },
-				ended:  func(u *ui) { u.wait("the old session to end", func() bool { return u.saw("ended") }) },
-			}, restart)
+			}, way.restart, way.lifted)
 		})
 	}
 }
