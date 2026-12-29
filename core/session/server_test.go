@@ -63,7 +63,14 @@ func ready(t *testing.T, user string) (*ui, string) {
 	var r struct {
 		Key string `json:"recovery_key"`
 	}
-	u.call("setup", m{"reset": u.status().State != "none"}, &r)
+	before := u.status().State
+	u.call("setup", m{"reset": before != "none"}, &r)
+	u.call("cancelSetup", nil, nil)
+	if s := u.status(); s.State != before {
+		t.Fatalf("a recovery key nobody saved changed the account: %+v", s)
+	}
+	u.call("setup", m{"reset": before != "none"}, &r)
+	u.call("confirmSetup", nil, nil)
 	if s := u.status(); s.State != "verified" || r.Key == "" {
 		t.Fatalf("after setup: %+v", s)
 	}

@@ -7,8 +7,9 @@ Column {
     id: root
     spacing: 12
     property var status: ({ state: "", changes: [], fingerprint: "", device_id: "", problem: "", reregistered: false })
-    // "", "key", "join", "joined", "offer", "saved" (the new recovery key is on screen), "left"
-    // (it was, and is gone), "first" (the question before setting up) or "notFirst". Each secret lives no longer than its mode.
+    // "", "key", "join", "joined", "offer", "saved" (the new recovery key is on screen, and nothing is
+    // published yet), "publish" (it was saved), "left" (it was not, and is gone), "first" (the question
+    // before setting up) or "notFirst". Each secret lives no longer than its mode.
     property string mode
     property string error
     property string notice
@@ -41,11 +42,21 @@ Column {
         })
     }
     function setUp(again) {
-        run("setup", { reset: again }, made => { recoveryKey = made.recovery_key; mode = "saved" })
+        run("setup", { reset: again }, made => {
+            if (!shown) return Core.call("cancelSetup", {}, () => {})
+            recoveryKey = made.recovery_key
+            mode = "saved"
+        })
+    }
+    // The new identity is published only now that its recovery key is saved.
+    function publish() {
+        mode = "publish"
+        run("confirmSetup", {}, () => { mode = "" })
     }
     function stop() {
         if (mode === "offer") Core.call("cancelOffer", {}, () => {})
         if (mode === "joined") Core.call("cancelJoin", {}, () => {})
+        if (mode === "saved" || mode === "publish") Core.call("cancelSetup", {}, () => {})
         mode = code = error = ""
     }
     onModeChanged: {
@@ -59,7 +70,8 @@ Column {
     onShownChanged: {
         if (shown) return
         polls = 0
-        if (mode === "saved") { mode = "left"; notice = "" }
+        if (mode === "saved") { stop(); mode = "left"; notice = "" }
+        else if (mode === "publish") { if (!busy) stop() }
         else if (mode === "first" || mode === "notFirst") mode = ""
         else if (mode === "key" || mode === "join" || mode === "offer") stop()
     }
@@ -177,15 +189,15 @@ Column {
             Txt { id: secret; objectName: "recoveryKey"; x: 12; y: 12; width: parent.width - 24; text: root.recoveryKey; color: Theme.inkStrong; wrapMode: Text.Wrap; font.family: Theme.mono; px: 16; Accessible.name: i18n("Recovery key") + " " + text }
         }
         Btn { objectName: "copyRecoveryKey"; width: parent.width; kind: "plain"; icon: "copy"; text: i18n("Copy recovery key"); onClicked: { Core.copy(root.recoveryKey, true); root.notice = i18n("Recovery key copied. Paste it somewhere safe now: it leaves the clipboard after 2 minutes.") } }
-        Btn { objectName: "recoverySaved"; width: parent.width; text: i18n("I saved my recovery key"); onClicked: { root.mode = ""; root.notice = "" } }
+        Btn { objectName: "recoverySaved"; width: parent.width; text: i18n("I saved my recovery key"); onClicked: root.publish() }
     }
+    Btn { objectName: "publishAgain"; visible: root.mode === "publish"; width: parent.width; text: root.busy ? i18n("Setting up…") : i18n("Try again"); busy: root.busy; onClicked: root.publish() }
     Column {
         visible: root.mode === "left"
         width: parent.width
         spacing: 12
-        Notice { objectName: "recoveryLeft"; width: parent.width; tone: "warning"; text: i18n("Your recovery key was hidden when you left this page, and it cannot be shown again. If you did not save it, start over with new keys now.") }
-        Btn { objectName: "recoverySavedAfterAll"; width: parent.width; text: i18n("I saved my recovery key"); onClicked: root.mode = "" }
-        Btn { objectName: "recoveryNotSaved"; width: parent.width; kind: "danger"; text: i18n("Start over with new keys"); onClicked: root.reset() }
+        Notice { objectName: "recoveryLeft"; width: parent.width; tone: "warning"; text: i18n("Your recovery key was hidden when you left this page, so nothing was changed. Start again when you can save it.") }
+        Btn { objectName: "leftOk"; width: parent.width; text: i18n("OK"); onClicked: root.mode = "" }
     }
 
     // --- Setting up ---
@@ -283,5 +295,5 @@ Column {
         Btn { objectName: "approve"; visible: root.mode === "offer"; width: parent.width; text: i18n("Codes match: approve"); busy: root.busy; onClicked: root.run("approve", { code: root.code }, () => { root.mode = root.code = ""; root.notice = i18n("Approved. Your other device is finishing."); root.polls = 40 }) }
         Txt { visible: root.mode === "joined"; width: parent.width; text: i18n("Waiting for approval…"); color: Theme.muted }
     }
-    Btn { visible: root.mode === "key" || root.mode === "join" || root.mode === "joined" || root.mode === "offer"; width: parent.width; kind: "plain"; text: i18n("Cancel"); objectName: "cancelCrypto"; onClicked: root.stop() }
+    Btn { visible: root.mode === "key" || root.mode === "join" || root.mode === "joined" || root.mode === "offer" || (root.mode === "publish" && !root.busy); width: parent.width; kind: "plain"; text: i18n("Cancel"); objectName: "cancelCrypto"; onClicked: root.stop() }
 }

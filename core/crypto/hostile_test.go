@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -98,23 +99,34 @@ func TestForgedMailLeavesNothingBehind(t *testing.T) {
 			t.Error("the real device's key was not authenticated")
 		}
 	}
+	bobs := func(t *testing.T, k *memserver.Keys) (*crypto.Engine, *crypto.MemoryStore) {
+		t.Helper()
+		bob, s := device(t, k, "bob")
+		_, err := bob.Setup(false)
+		ok(t, err)
+		return bob, s
+	}
 	t.Run("it does not open", func(t *testing.T) {
 		k := memserver.NewKeys()
 		alice, _ := verified(t, k, "alice")
-		bob, _ := verified(t, k, "bob")
+		bob, s := bobs(t, k)
 		m := forge(t, "alice", alice.DeviceID()).mail(t, k, "alice", bob)
 		m.Content = strings.Replace(m.Content, `"body":"`, `"body":"AAAA`, 1)
 		deliver(k, bob, m)
 		receive(t, bob, 0)
+		pins(t, s, "bob")
 		fromAlice(t, alice, bob)
+		pins(t, s, "bob", "alice")
 	})
 	t.Run("it opens", func(t *testing.T) {
 		k := memserver.NewKeys()
 		alice, _ := verified(t, k, "alice")
-		bob, _ := verified(t, k, "bob")
+		bob, s := bobs(t, k)
 		deliver(k, bob, forge(t, "alice", alice.DeviceID()).mail(t, k, "alice", bob))
 		receive(t, bob, 1) // kept as a key from an unverified device
+		pins(t, s, "bob")
 		fromAlice(t, alice, bob)
+		pins(t, s, "bob", "alice")
 		// Now the device is known, and nobody else can use its ID.
 		deliver(k, bob, forge(t, "alice", alice.DeviceID()).mail(t, k, "alice", bob))
 		receive(t, bob, 0)
@@ -122,7 +134,7 @@ func TestForgedMailLeavesNothingBehind(t *testing.T) {
 	t.Run("the real mail under another signing key", func(t *testing.T) {
 		k := memserver.NewKeys()
 		alice, _ := verified(t, k, "alice")
-		bob, _ := verified(t, k, "bob")
+		bob, s := bobs(t, k)
 		ct := send(t, alice, "the real text", "bob")
 		slot := "bob/" + bob.DeviceID()
 		var m crypto.InMail
@@ -131,6 +143,7 @@ func TestForgedMailLeavesNothingBehind(t *testing.T) {
 		bad.SenderKeys = signRow(t, forge(t, "alice", "").Account, "alice", alice.DeviceID(), m.SenderKeys.Curve25519)
 		deliver(k, bob, bad)
 		receive(t, bob, 0)
+		pins(t, s, "bob")
 		deliver(k, bob, m)
 		if m := read(t, bob, "m1", "alice", ct, "the real text"); !m.Authenticated {
 			t.Error("the real device's key was not authenticated")
@@ -246,4 +259,62 @@ func TestUnsignedCountsAreNotKept(t *testing.T) {
 	}
 	server.pins = false
 	send(t, alice, "hello bob", "bob") // and it did not stay
+}
+
+// Mail from a device that was removed before it arrived is readable, and nobody vouches for it.
+func TestMailFromARemovedDeviceIsNotAuthenticated(t *testing.T) {
+	k := memserver.NewKeys()
+	alice, key := verified(t, k, "alice")
+	second, _ := device(t, k, "alice")
+	_, err := second.Restore(key)
+	ok(t, err)
+	bob, s := device(t, k, "bob")
+	_, err = bob.Setup(false)
+	ok(t, err)
+	early := send(t, second, "sent before", "bob")
+	if m := read(t, bob, "m1", "alice", early, "sent before"); !m.Authenticated {
+		t.Error("a listed device's key was not authenticated")
+	}
+	ok(t, second.ForgetRoomSession(room))
+	late := send(t, second, "on its way", "bob")
+	ok(t, second.DeleteDevice())
+	if m := read(t, bob, "m2", "alice", late, "on its way"); m.Authenticated || m.Proven() {
+		t.Error("a removed device's key was authenticated")
+	}
+	st, err := s.Load()
+	ok(t, err)
+	if len(st.BackupQueue) != 1 {
+		t.Errorf("%d keys wait for the backup, want the listed device's", len(st.BackupQueue))
+	}
+	if m := read(t, bob, "m3", "alice", send(t, alice, "still listed", "bob"), "still listed"); !m.Authenticated {
+		t.Error("the other device's key was not authenticated")
+	}
+}
+
+func TestAnOlderIdentityDoesNotReplaceANewerOne(t *testing.T) {
+	k := memserver.NewKeys()
+	alice, s := device(t, k, "alice")
+	first, err := alice.Setup(false)
+	ok(t, err)
+	var old crypto.OwnMaster
+	k.Lock(func() { old = *k.Masters["alice"] })
+	second, err := alice.Setup(true)
+	ok(t, err)
+	before, err := s.Load()
+	ok(t, err)
+	var current *crypto.OwnMaster
+	k.Lock(func() { current, k.Masters["alice"] = k.Masters["alice"], &old })
+	var refused *crypto.IdentityError
+	if _, err := alice.Restore(first.RecoveryKey); !errors.As(err, &refused) {
+		t.Errorf("an older identity was taken: %v", err)
+	}
+	after, err := s.Load()
+	ok(t, err)
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("a refused identity changed what is stored: version %d", after.Identity.Version)
+	}
+	k.Lock(func() { k.Masters["alice"] = current })
+	_, err = alice.Restore(second.RecoveryKey)
+	ok(t, err)
+	state(t, alice, crypto.Verified)
 }

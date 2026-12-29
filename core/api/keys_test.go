@@ -23,4 +23,7 @@ func TestKeyRefusals(t *testing.T) {
 	if _, err := (Keys{c}).UploadKeys(crypto.Upload{}); !errors.Is(err, crypto.ErrUnknownDevice) {
 		t.Errorf("404: %v", err)
 	}
+	if err := (Keys{c}).DeleteDevice("gone"); err != nil {
+		t.Errorf("a device that is gone already: %v", err)
+	}
 }

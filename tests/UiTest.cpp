@@ -635,6 +635,13 @@ private slots:
         QVERIFY(ui.click(QStringLiteral("setUp"))); // still not set up, and asked again
         QVERIFY(ui.click(QStringLiteral("firstYes")));
         QTRY_VERIFY_WITH_TIMEOUT(ui.find(QStringLiteral("recoveryKey")), 20000);
+        // Leaving before the key is saved sets nothing up.
+        QVERIFY(ui.click(QStringLiteral("nav-chats")) && ui.click(QStringLiteral("nav-settings")));
+        QVERIFY(ui.wait(QStringLiteral("recoveryLeft")));
+        QVERIFY(ui.shows(QStringLiteral("Encryption is not set up for this account yet.")));
+        QVERIFY(ui.click(QStringLiteral("leftOk")));
+        QVERIFY(ui.click(QStringLiteral("setUp")) && ui.click(QStringLiteral("firstYes")));
+        QTRY_VERIFY_WITH_TIMEOUT(ui.find(QStringLiteral("recoveryKey")), 20000);
         QVERIFY(ui.find(QStringLiteral("recoveryKey"))->property("text").toString().size() > 20);
         QVERIFY(ui.click(QStringLiteral("recoverySaved")));
         QVERIFY(ui.shows(QStringLiteral("This device is verified.")));
@@ -784,6 +791,13 @@ private slots:
             QVERIFY(ui.click(QStringLiteral("nav-settings")));
             QVERIFY(ui.wait(QStringLiteral("recoveryLeft"))); // the user is told what happened
             QCOMPARE(misfits(ui), QStringList());
+        }
+        if (end == QLatin1String("recoverySaved")) { // the demo refuses, like a server that is away
+            QVERIFY(ui.wait(QStringLiteral("cryptoError")));
+            QVERIFY(ui.click(QStringLiteral("publishAgain")));
+            QVERIFY(ui.wait(QStringLiteral("publishAgain")));
+            QVERIFY(ui.click(QStringLiteral("cancelCrypto")));
+            QCOMPARE(page->property("mode").toString(), QString());
         }
         if (!field.isEmpty()) { // and undo does not bring it back
             page->setProperty(mode, step);

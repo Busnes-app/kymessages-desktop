@@ -2,7 +2,9 @@ package crypto_test
 
 import (
 	"errors"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Busnes-app/kymessages-desktop/core/crypto"
@@ -19,6 +21,20 @@ type moody struct {
 	signed   int
 	epoch    int64 // added to a reserved epoch
 	version  int64 // the identity version it names, if not 0
+	gone     error // the answer to a device's removal
+	putPins  int
+}
+
+func (m *moody) DeleteDevice(device string) error {
+	if m.gone != nil {
+		return m.gone
+	}
+	return m.KeyServer.DeleteDevice(device)
+}
+
+func (m *moody) PutPins(version, expected int64, sealed, sig string) (int64, error) {
+	m.putPins++
+	return m.KeyServer.PutPins(version, expected, sealed, sig)
 }
 
 func (m *moody) QueryKeys(users []string) (crypto.KeyBatch, error) {
@@ -229,7 +245,7 @@ func TestUnusableCountsAreNotSigned(t *testing.T) {
 
 func TestSomebodyMustBeAbleToRead(t *testing.T) {
 	k := memserver.NewKeys()
-	alice, m, _ := onMoody(t, k, "alice")
+	alice, m, s := onMoody(t, k, "alice")
 	_, err := alice.Setup(false)
 	ok(t, err)
 	why := func(want string, members ...string) {
@@ -241,6 +257,7 @@ func TestSomebodyMustBeAbleToRead(t *testing.T) {
 		if err := alice.CanSend(members); !errors.As(err, &none) || none.Reason != want {
 			t.Errorf("may send to %v: %v, want %q", members, err, want)
 		}
+		pins(t, s, "alice") // a message that was not sent pins nobody
 	}
 	send(t, alice, "a note to me", "alice")
 	device(t, k, "bob")
@@ -249,7 +266,14 @@ func TestSomebodyMustBeAbleToRead(t *testing.T) {
 	m.noClaims = true
 	why(crypto.ReaderUnreachable, "alice", "bob", "carol")
 	m.noClaims = false
-	read(t, carol, "m1", "alice", send(t, alice, "hello carol", "alice", "bob", "carol"), "hello carol")
+	members := []string{"alice", "bob", "carol"}
+	ok(t, alice.CanSend(members))
+	pins(t, s, "alice") // nor does the check before the files leave
+	read(t, carol, "m1", "alice", send(t, alice, "hello carol", members...), "hello carol")
+	pins(t, s, "alice", "carol")
+	if m.putPins != 1 {
+		t.Errorf("shared the pins %d times", m.putPins)
+	}
 
 	// A device without a key is left out, and gets the key with a later message.
 	dave, _ := verified(t, k, "dave")
@@ -339,10 +363,80 @@ func TestSigningOutWorksWithoutTheList(t *testing.T) {
 	_, err := alice.Setup(false)
 	ok(t, err)
 	m.epoch = 1 << 40
-	ok(t, alice.DeleteDevice())
+	if alice.DeleteDevice() == nil {
+		t.Error("a device still on the list counts as removed")
+	}
 	k.Lock(func() {
 		if len(k.Devices["alice"]) != 0 {
 			t.Error("the device stayed on the server")
 		}
 	})
+}
+
+func TestAnotherDeviceFinishesARemoval(t *testing.T) {
+	k := memserver.NewKeys()
+	alice, m, _ := onMoody(t, k, "alice")
+	r, err := alice.Setup(false)
+	ok(t, err)
+	old := alice.DeviceID()
+	m.epoch, m.gone = 1<<40, errors.New("the server is away")
+	if alice.DeleteDevice() == nil {
+		t.Error("nothing was removed, without an error")
+	}
+	alice.Close()
+
+	next, m, _ := onMoody(t, k, "alice")
+	if err := next.Retire([]string{old}); !errors.Is(err, crypto.ErrNotVerified) {
+		t.Errorf("an unverified device removed another: %v", err)
+	}
+	_, err = next.Restore(r.RecoveryKey)
+	ok(t, err)
+	on := func(want ...string) {
+		t.Helper()
+		slices.Sort(want)
+		k.Lock(func() {
+			if ids := k.Masters["alice"].DeviceList.DeviceIDs; !slices.Equal(ids, want) {
+				t.Errorf("on the list: %v, want %v", ids, want)
+			}
+		})
+	}
+	on(old, next.DeviceID())
+	m.gone = errors.New("the server is away")
+	if err := next.Retire([]string{old}); !errors.Is(err, m.gone) {
+		t.Errorf("an unfinished removal: %v", err)
+	}
+	m.gone = nil
+	ok(t, next.Retire([]string{old, next.DeviceID()}))
+	ok(t, next.Retire([]string{old})) // and once more does no harm
+	on(next.DeviceID())
+	state(t, next, crypto.Verified)
+	k.Lock(func() {
+		if len(k.Devices["alice"]) != 1 {
+			t.Errorf("%d devices on the server", len(k.Devices["alice"]))
+		}
+	})
+}
+
+// pins wants exactly users pinned in s, which is me's, with every kind of pin.
+func pins(t *testing.T, s crypto.Store, me string, users ...string) {
+	t.Helper()
+	st, err := s.Load()
+	ok(t, err)
+	have := map[string]bool{}
+	for u := range st.Pins {
+		have[u] = true
+	}
+	for u := range st.Trust.Pins {
+		have[u] = true
+	}
+	for d := range st.DevicePins {
+		have[strings.Split(d, "\n")[0]] = true
+	}
+	for d := range st.Trust.PQ {
+		have[strings.Split(d, "\n")[0]] = true
+	}
+	delete(have, me)
+	if got := slices.Sorted(maps.Keys(have)); !slices.Equal(got, users) {
+		t.Errorf("pinned %v, want %v", got, users)
+	}
 }
