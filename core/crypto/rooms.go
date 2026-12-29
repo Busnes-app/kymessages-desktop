@@ -764,13 +764,9 @@ func (e *Engine) DecryptFirst(messageID, roomID, senderID, body string, accept f
 	return o, nil
 }
 
-// Shown is the newest version of a message this device has shown, or nil.
+// Shown is the newest version of a message this device has shown, or nil. It does not wait for a
+// request of this engine that is under way.
 func (e *Engine) Shown(roomID, senderID, messageID string) (*Version, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.closed {
-		return nil, ErrClosed
-	}
 	return e.store.Shown(messageKey(roomID, senderID, messageID))
 }
 
