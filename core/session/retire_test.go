@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -182,5 +183,93 @@ func TestEveryWayOutRemembersTheDevice(t *testing.T) {
 	}
 	if !slices.Equal(again.app.retire, want) {
 		t.Errorf("remembered %v, want %v", again.app.retire, want)
+	}
+}
+
+// brittle is a Vault under which the app ends, or which refuses, at the next Save.
+type brittle struct {
+	MemoryVault
+	at string
+}
+
+func (b *brittle) Save(raw string) error {
+	switch b.at {
+	case "before":
+		panic("the app ended")
+	case "after":
+		_ = b.MemoryVault.Save(raw)
+		panic("the app ended")
+	case "refused":
+		return errors.New("the Secret Service refuses")
+	}
+	return b.MemoryVault.Save(raw)
+}
+
+// Another account takes the place of the saved one. Wherever that stops, the next start has the old
+// account with its files, or the note of its device.
+func TestAnotherAccountNeverLosesTheOldDevice(t *testing.T) {
+	const origin = "https://127.0.0.1:1"
+	account := func(user string) *saved { return &saved{Origin: origin, Account: api.Account{ID: user}} }
+	for _, at := range []string{"before", "refused", "after", ""} {
+		t.Run("ends "+at, func(t *testing.T) {
+			vault, dir := &brittle{}, t.TempDir()
+			device := func(kv store.KV, user string) string {
+				t.Helper()
+				c, err := crypto.Open(user, memserver.NewKeys().As(user), &store.Crypto{KV: kv})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				return c.DeviceID()
+			}
+			u := newUI(t, vault, dir)
+			kv, err := u.app.keep(account("alice"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := device(kv, "alice")
+
+			vault.at = at
+			func() {
+				defer func() {
+					if r := recover(); (r != nil) != (at == "before" || at == "after") {
+						t.Errorf("ended with %v", r)
+					}
+				}()
+				kv, err := u.app.keep(account("bob"))
+				if err != nil || (kv == nil) != (at == "refused") {
+					t.Errorf("kept %v, %v", kv, err)
+				}
+			}()
+			vault.at = ""
+
+			u = newUI(t, vault, dir)
+			if err := u.app.Restore(); err != nil {
+				t.Fatal(err)
+			}
+			has := u.app.expired
+			if has == nil {
+				t.Fatal("no account after the restart")
+			}
+			if at == "before" || at == "refused" {
+				if kv, err = u.app.keep(account("alice")); err != nil || kv == nil {
+					t.Fatal(kv, err)
+				}
+				if now := device(kv, "alice"); has.Account.ID != "alice" || now != old {
+					t.Errorf("kept the account of %s, with device %s, want alice's %s", has.Account.ID, now, old)
+				}
+				return
+			}
+			if want := []retirement{{origin, "alice", old}}; has.Account.ID != "bob" || !slices.Equal(u.app.retire, want) {
+				t.Errorf("kept the account of %s and remembered %v, want bob and %v", has.Account.ID, u.app.retire, want)
+			}
+			if kv, err = u.app.keep(account("bob")); err != nil || kv == nil {
+				t.Fatal(kv, err)
+			}
+			device(kv, "bob")
+			if _, err := os.Stat(u.app.accountDir(origin, "alice")); at == "" && !os.IsNotExist(err) {
+				t.Errorf("the old account's files stay: %v", err)
+			}
+		})
 	}
 }
