@@ -114,6 +114,53 @@ func server(t *testing.T, h http.HandlerFunc) (*httptest.Server, *Client) {
 	return s, c
 }
 
+// A pairing code's secret goes only to the server the code names, over connections held to its pin.
+func TestPairingStaysWithTheCodesServer(t *testing.T) {
+	var asked []string
+	s, c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		switch r.URL.Path {
+		case "/api/devices/pair/verify":
+			_, _ = w.Write([]byte(`{"paired":true,"session_token":"tok"}`))
+		case "/api/auth/me":
+			_, _ = w.Write([]byte(`{"authenticated":true,"user":{"id":"u","username":"n"}}`))
+		}
+	})
+	sum := sha256.Sum256(s.Certificate().Raw)
+	pin := "sha256/" + base64.StdEncoding.EncodeToString(sum[:])
+	other := "sha256/" + base64.StdEncoding.EncodeToString(make([]byte, 32))
+	pinned, err := New(s.URL, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned.tls.RootCAs = c.tls.RootCAs
+	relabelled := *c // says it has the pin, but its connections are not held to it
+	relabelled.Pin = pin
+	secret := strings.Repeat("0a", 24)
+	for name, x := range map[string]struct {
+		client      *Client
+		origin, pin string
+	}{
+		"another origin":           {c, "https://chat.example.com", ""},
+		"another origin, same pin": {pinned, "https://chat.example.com", pin},
+		"no pin":                   {c, s.URL, pin},
+		"another pin":              {pinned, s.URL, other},
+		"a pin the code lacks":     {pinned, s.URL, ""},
+		"a pin that is not used":   {&relabelled, s.URL, pin},
+	} {
+		asked = nil
+		in, err := x.client.Pair(PairCode{Origin: x.origin, Pin: x.pin, Secret: secret}, "test")
+		if !errors.Is(err, ErrOtherServer) || in.Token != "" || len(asked) != 0 {
+			t.Errorf("%s: %+v, %v, asked for %v", name, in, err, asked)
+		}
+	}
+	for pin, client := range map[string]*Client{"": c, pin: pinned} {
+		if in, err := client.Pair(PairCode{Origin: s.URL, Pin: pin, Secret: secret}, "test"); err != nil || in.Token != "tok" || in.Account.ID != "u" {
+			t.Errorf("the code's own server, pin %q: %+v, %v", pin, in, err)
+		}
+	}
+}
+
 func selfSigned(t *testing.T, priv, pub any, alg x509.SignatureAlgorithm) *x509.Certificate {
 	t.Helper()
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test"}, NotBefore: time.Now().Add(-time.Hour),

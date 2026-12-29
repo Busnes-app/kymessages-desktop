@@ -51,6 +51,7 @@ func (e *Error) NeedsFreshSignIn() bool {
 type Client struct {
 	Origin string
 	Pin    string
+	held   string // the pin that connections are held to: Pin as New got it
 	token  string
 	http   *http.Client
 	tls    *tls.Config
@@ -79,7 +80,7 @@ func New(origin, pin string) (*Client, error) {
 		IdleConnTimeout:       90 * time.Second,
 		MaxIdleConnsPerHost:   4,
 	}
-	return &Client{Origin: origin, Pin: pin, tls: cfg, http: &http.Client{
+	return &Client{Origin: origin, Pin: pin, held: pin, tls: cfg, http: &http.Client{
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
