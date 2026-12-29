@@ -247,7 +247,7 @@ func (f *Files) Append(name string, record []byte) error {
 }
 
 // Records implements KV. A record cut short by a crash at the end is dropped; any other damage
-// is an error.
+// is an error, and changes nothing.
 func (f *Files) Records(name string) ([][]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -272,6 +272,9 @@ func (f *Files) records(name string) ([][]byte, error) {
 		}
 		n := int(binary.BigEndian.Uint32(head[:]))
 		if n > r.Len() {
+			if !f.torn(name, len(out), raw[len(raw)-r.Len():]) {
+				return nil, ErrDamaged
+			}
 			return out, f.cut(name, good, len(out))
 		}
 		sealed := make([]byte, n)
@@ -282,6 +285,36 @@ func (f *Files) records(name string) ([][]byte, error) {
 		}
 		out = append(out, plain)
 	}
+}
+
+// maxTail is far more than a journal's record: a few IDs and a hash.
+const maxTail = 16 << 10
+
+// torn reports whether rest, which follows a length greater than its own, is what a crash left of
+// record i. It is not if record i is whole, or if any later one is: then the length is damaged. Nor
+// is it if it is longer than any record here gets, which also bounds the search.
+func (f *Files) torn(name string, i int, rest []byte) bool {
+	if len(rest) > maxTail {
+		return false
+	}
+	least := f.aead.NonceSize() + f.aead.Overhead()
+	for n := least; n <= len(rest); n++ {
+		if _, err := f.open(logAD(name, i), rest[:n]); err == nil {
+			return false
+		}
+	}
+	for at := least; at+4+least <= len(rest); at++ {
+		n, sealed := int(binary.BigEndian.Uint32(rest[at:])), rest[at+4:]
+		if n < least || n > len(sealed) {
+			continue
+		}
+		for later := i + 1; later <= i+1+at/(4+least); later++ {
+			if _, err := f.open(logAD(name, later), sealed[:n]); err == nil {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (f *Files) cut(name string, size int64, count int) error {
