@@ -60,12 +60,14 @@ Everything runs in `org.kde.Sdk` 6.11 with its Go and Rust extensions; the host 
   `confirmSetup` publishes it, and leaving the page calls `cancelSetup`.
 - **A sign-out that could not remove its device leaves a note.** The keyring keeps the server, user ID and
   device ID, and nothing else of the account, until a verified device of that account has finished the removal
-  (`retirement` in `core/session/keyring.go`). Every way to erase an account notes its device.
+  (`retirement` in `core/session/keyring.go`). Every way to erase an account notes its
+  device first, and only then removes its files.
 - **A secret on screen ends with its place.** Passwords, codes and recovery keys are cleared when they
   are sent, cancelled, left, or their window is hidden, and copied with `Core.copy(text, true)`. Add
   each new one to `ui.secretsEndWithTheirPlace`.
 - **Prove first, then keep it or say it.** The server is not trusted. The engine pins a device, raises a
-  mark or stores a count only from data whose signature it checked, and refused mail leaves no trace.
+  mark or stores a count only from data whose signature it checked, and refused mail leaves no trace. A first sight is pinned by a message sent or read, or by the user's
+  own check, never by looking at a safety number.
   "Verified" is the check that sending makes (`judge` in `core/crypto/engine.go`); one that could not
   be finished is `unchecked`, neither yes nor no. See `hostile_test.go` and `verified_test.go` there.
 - **Text that is kept keeps its version.** Every way to show, search or announce held text goes through
