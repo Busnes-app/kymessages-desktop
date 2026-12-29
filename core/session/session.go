@@ -182,12 +182,23 @@ func (a *App) accountDir(origin, user string) string {
 	return filepath.Join(a.cfg.DataDir, "accounts", hex.EncodeToString(sum[:16]))
 }
 
+// signedOut is an empty file beside the files of an account that signed out while the keyring refused.
+// The keyring still has its session then, and nothing else says that it has ended.
+func (a *App) signedOut(s *saved) string {
+	return filepath.Join(a.accountDir(s.Origin, s.Account.ID), "signed-out")
+}
+
 // Restore opens the saved account, if there is one. It works offline.
 func (a *App) Restore() error {
 	a.flow.Lock()
 	defer a.flow.Unlock()
 	a.keyring.Lock()
 	s, err := a.load()
+	if s != nil {
+		if _, gone := os.Stat(a.signedOut(s)); gone == nil {
+			s.Token = "" // the server knows it no more, and would have the messages erased for it
+		}
+	}
 	a.keyring.Unlock()
 	a.mu.Lock()
 	a.noVault = err != nil
@@ -275,6 +286,9 @@ func (a *App) keep(s *saved) (store.KV, error) {
 		if err := os.RemoveAll(replaced); err != nil {
 			return nil, err
 		}
+	}
+	if err := os.Remove(a.signedOut(s)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 	return store.Open(a.accountDir(s.Origin, s.Account.ID), s.Key)
 }
@@ -376,7 +390,12 @@ func (a *App) SignOut() error {
 	}
 	a.close()
 	defer a.emitState()
-	return a.erase(l, removed)
+	err = a.erase(l, removed)
+	if err != nil && !l.memory {
+		// The keyring still has the session, which may have ended.
+		_ = os.WriteFile(a.signedOut(&l.saved), nil, 0o600)
+	}
+	return err
 }
 
 // erase removes what is kept of l, which has ended. Unless its device was removed from the account,
