@@ -35,8 +35,15 @@ func server(t *testing.T) (origin, password string) {
 
 func signIn(t *testing.T, user string) *ui {
 	t.Helper()
-	origin, password := server(t)
 	u := newUI(t, &MemoryVault{}, t.TempDir())
+	u.signIn(user)
+	return u
+}
+
+func (u *ui) signIn(user string) {
+	t := u.t
+	t.Helper()
+	origin, password := server(t)
 	var check struct{ Method string }
 	u.call("checkServer", m{"server": origin}, &check)
 	if check.Method != "password" {
@@ -44,7 +51,6 @@ func signIn(t *testing.T, user string) *ui {
 	}
 	u.call("signIn", m{"server": origin, "username": user, "password": password}, nil)
 	u.wait("the device to register", func() bool { return u.saw("crypto") })
-	return u
 }
 
 func (u *ui) status() (s struct {
