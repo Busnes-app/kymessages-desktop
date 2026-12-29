@@ -23,8 +23,8 @@ type again struct {
 
 // A sign-out takes the device off the server, and then the keyring refuses, so the account's files
 // stay. The same person signs in again, at once or after a restart: this is a new device, which asks
-// to be verified, and what was kept is still there.
-func signInAgain(t *testing.T, how again, restart bool) {
+// to be verified, and what was kept is still there. lifted: the keyring works again before the restart.
+func signInAgain(t *testing.T, how again, restart, lifted bool) {
 	vault, dir := &brittle{}, t.TempDir()
 	u := newUI(t, vault, dir)
 	how.signIn(u)
@@ -76,6 +76,9 @@ func signInAgain(t *testing.T, how again, restart bool) {
 	vault.at = "refused"
 	if err := u.try("signOut", nil, nil); err == nil {
 		t.Fatal("signed out with a keyring that refuses")
+	}
+	if lifted {
+		vault.at = ""
 	}
 	if restart {
 		u.app.Quit()
@@ -175,20 +178,20 @@ func TestSignInAgainAfterARefusedSignOut(t *testing.T) {
 					}
 					u.app.end(l, api.SessionRevoked) // what a server says of a session that was signed out
 				},
-			}, restart)
+			}, restart, false)
 		})
 	}
 }
 
 func TestServerSignInAgainAfterARefusedSignOut(t *testing.T) {
 	server(t)
-	for name, restart := range map[string]bool{"at once": false, "after a restart": true} {
+	for name, way := range map[string]struct{ restart, lifted bool }{"at once": {}, "after a restart": {restart: true}, "after a restart with a keyring that works": {true, true}} {
 		t.Run(name, func(t *testing.T) {
 			signInAgain(t, again{
 				signIn: func(u *ui) { u.signIn("carol") },
 				keys:   func(l *account) crypto.KeyServer { return api.Keys{Client: l.client} },
-				ended:  func(u *ui) { u.wait("the old session to end", func() bool { return u.saw("ended") }) },
-			}, restart)
+				ended:  func(u *ui) { u.wait("the old session to end", func() bool { return !u.app.State().SignedIn }) },
+			}, way.restart, way.lifted)
 		})
 	}
 }
