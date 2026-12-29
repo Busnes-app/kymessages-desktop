@@ -1101,7 +1101,7 @@ func (e *Engine) openBackup(priv xwing.PrivateKey, masterSeed []byte, b BackupSe
 
 // --- Safety numbers ---
 
-// ContactKey is a colleague's pinned key and the number both people compare.
+// ContactKey is a colleague's key, the pinned one if there is one, and the number both people compare.
 type ContactKey struct {
 	UserID       string `json:"user_id"`
 	Fingerprint  string `json:"fingerprint"`
