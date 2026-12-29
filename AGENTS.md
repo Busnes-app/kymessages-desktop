@@ -64,6 +64,8 @@ Everything runs in `org.kde.Sdk` 6.11 with its Go and Rust extensions; the host 
   device first, and only then removes its files. While the keyring refuses the note, files and key stay, and
   the account is `expired` until a `signOut` succeeds. Erase through `forget`; add a new way out to
   `TestFilesStayUntilTheNoteIsSaved`.
+- **A refused sign-out leaves a marker.** When its removal here fails, `SignOut` puts the empty file `signed-out` in
+  the account's folder. `Restore` then treats the account as ended, and a new sign-in takes the marker away.
 - **A pairing code goes only to its own server.** `api.Pair` refuses a client for another origin or pin.
 - **A journal drops only a cut-off last record.** Anything else that does not fit is `store.ErrDamaged`,
   and the file stays as it is.
