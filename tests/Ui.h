@@ -128,3 +128,39 @@ private:
             collect(child, all);
     }
 };
+
+// Finds what does not fit or is too small for a finger, among what can be seen.
+inline QStringList misfits(const Ui& ui)
+{
+    QStringList found;
+    const QSize size = ui.window->size();
+    for (const QQuickItem* item : ui.items()) {
+        const QRectF at = item->mapRectToScene({0, 0, item->width(), item->height()});
+        if (at.bottom() <= 0 || at.top() >= size.height())
+            continue; // scrolled away
+        const QString what = QStringLiteral("%1 \"%2\" %3x%4 at %5,%6").arg(QString::fromLatin1(item->metaObject()->className()),
+            item->objectName() + item->property("text").toString().left(40)).arg(at.width()).arg(at.height()).arg(at.x()).arg(at.y());
+        if (at.width() > 0 && at.height() > 0 && (at.left() < -3 || at.right() > size.width() + 3))
+            found << QStringLiteral("outside: ") + what;
+        if (item->property("gesture").isValid())
+            continue;
+        if (item->metaObject()->indexOfSignal("clicked()") >= 0 && item->inherits("QQuickItem") && item->property("label").isValid()
+            && (at.width() < 43.5 || at.height() < 43.5))
+            found << QStringLiteral("small: ") + what;
+        // Words are cut only where the text says so with an ellipsis.
+        if (item->property("contentWidth").isValid() && item->property("elide").toInt() == Qt::ElideNone
+            && item->property("contentWidth").toReal() > item->width() + 1.5)
+            found << QStringLiteral("cut: ") + what;
+    }
+    return found;
+}
+
+// The windows that a page has to fit.
+inline void sizes()
+{
+    QTest::addColumn<QSize>("size");
+    QTest::newRow("phone") << QSize(360, 720);
+    QTest::newRow("landscape") << QSize(720, 360);
+    QTest::newRow("tablet") << QSize(700, 900);
+    QTest::newRow("desktop") << QSize(1280, 800);
+}
