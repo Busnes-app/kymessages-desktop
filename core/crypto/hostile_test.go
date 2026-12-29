@@ -185,7 +185,7 @@ func TestStatusTrustsOnlyASignedCurrentList(t *testing.T) {
 	show("a newer list without this device", list(current.Epoch+1, other), crypto.Unverified, false)
 	show("the list from before the removal", &current, crypto.Unverified, true)
 	show("two lists at one epoch", list(current.Epoch+1, me, other), crypto.Unverified, true)
-	show("a newer list with it", list(current.Epoch+2, me, other), crypto.Unverified, true)
+	show("a newer list with it", list(current.Epoch+2, me, other), crypto.Verified, false)
 }
 
 func TestServerCannotDenyAnIdentityThisDeviceHolds(t *testing.T) {
@@ -193,8 +193,8 @@ func TestServerCannotDenyAnIdentityThisDeviceHolds(t *testing.T) {
 	alice, _ := verified(t, k, "alice")
 	var m *crypto.OwnMaster
 	k.Lock(func() { m = k.Masters["alice"]; delete(k.Masters, "alice") })
-	if s, err := alice.Status(); err != nil || s.State != crypto.Moved {
-		t.Errorf("state %q, %v", s.State, err)
+	if s, err := alice.Status(); err != nil || s.State != crypto.Moved || s.Problem == "" {
+		t.Errorf("state %+v, %v", s, err)
 	}
 	if _, err := alice.Setup(false); err == nil {
 		t.Error("the identity was replaced without a reset")

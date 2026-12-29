@@ -460,6 +460,64 @@ private slots:
         ui.type(QStringLiteral(", edited"));
         QVERIFY(ui.click(QStringLiteral("send")));
         QVERIFY(ui.shows(QStringLiteral("a reply, edited")));
+
+        // Begun from another version than the message has now: the user sees what it reads and decides.
+        QTRY_COMPARE(mine().value(QStringLiteral("body")).toString(), QStringLiteral("a reply, edited"));
+        message = mine();
+        message.insert(QStringLiteral("mine"), true);
+        message.insert(QStringLiteral("edited"), 5);
+        QMetaObject::invokeMethod(conversation, "act", Q_ARG(QVariant, QStringLiteral("edit")), Q_ARG(QVariant, message));
+        Ui::settle();
+        ui.type(QStringLiteral(" twice"));
+        QVERIFY(ui.click(QStringLiteral("send")));
+        QQuickItem* conflict = ui.wait(QStringLiteral("editConflict"));
+        QVERIFY(conflict);
+        QVERIFY(conflict->property("text").toString().contains(QStringLiteral("It now reads:\na reply, edited\n")));
+        QCOMPARE(ui.find(QStringLiteral("composer"))->property("text").toString(), QStringLiteral("a reply, edited twice"));
+        QCOMPARE(mine().value(QStringLiteral("body")).toString(), QStringLiteral("a reply, edited"));
+        QCOMPARE(misfits(ui), QStringList());
+        QVERIFY(ui.click(QStringLiteral("send")));
+        QTRY_COMPARE(mine().value(QStringLiteral("body")).toString(), QStringLiteral("a reply, edited twice"));
+        QTRY_VERIFY(!ui.find(QStringLiteral("editConflict")));
+        QCOMPARE(ui.find(QStringLiteral("composer"))->property("text").toString(), QString());
+    }
+
+    // What a check that failed, and one still under way, leave on screen.
+    void whatCouldNotBeChecked()
+    {
+        Ui ui({360, 720});
+        QVERIFY(ui.click(QStringLiteral("tryDemo")));
+        QVERIFY(ui.click(QStringLiteral("nav-settings")));
+        QObject* encryption = ui.wait(QStringLiteral("encryption"));
+        QVERIFY(encryption);
+        const auto put = [&](const QString& state, const QString& problem) {
+            encryption->setProperty("status", QVariantMap{{QStringLiteral("state"), state}, {QStringLiteral("problem"), problem},
+                {QStringLiteral("changes"), QVariantList()}, {QStringLiteral("device_id"), QStringLiteral("d")}, {QStringLiteral("reregistered"), false}});
+        };
+        const auto state = [&] { return encryption->property("status").value<QJSValue>().property(QStringLiteral("state")).toString(); };
+        QTRY_COMPARE(state(), QStringLiteral("verified"));
+        put(QStringLiteral("unchecked"), QStringLiteral("no answer"));
+        QVERIFY(ui.wait(QStringLiteral("cryptoProblem")));
+        QVERIFY(ui.wait(QStringLiteral("checkAgain")));
+        QCOMPARE(misfits(ui), QStringList());
+        QMetaObject::invokeMethod(encryption, "load");
+        QCOMPARE(state(), QString()); // no earlier answer while the new one is under way
+        QTRY_COMPARE(state(), QStringLiteral("verified"));
+        QVERIFY(!ui.find(QStringLiteral("checkAgain")));
+
+        QVERIFY(ui.click(QStringLiteral("nav-chats")));
+        QVERIFY(ui.click(QStringLiteral("room-Maya Chen")));
+        QVERIFY(ui.click(QStringLiteral("verifyKeys")));
+        QVERIFY(ui.wait(QStringLiteral("markVerified")));
+        QObject* sheet = nullptr;
+        for (QObject* o : ui.window->findChildren<QObject*>())
+            if (o->objectName() == QStringLiteral("verifySheet")) sheet = o;
+        QVERIFY(sheet);
+        const QVariantMap key{{QStringLiteral("safety_number"), QStringLiteral("12345")}, {QStringLiteral("fingerprint"), QStringLiteral("f")},
+            {QStringLiteral("verified"), false}, {QStringLiteral("checked"), false}};
+        sheet->setProperty("people", QVariantList{QVariantMap{{QStringLiteral("id"), QStringLiteral("maya")}, {QStringLiteral("name"), QStringLiteral("Maya Chen")}, {QStringLiteral("key"), key}}});
+        QVERIFY(ui.shows(QStringLiteral("Maya Chen's key could not be checked right now. Try again later.")));
+        QVERIFY(!ui.find(QStringLiteral("markVerified")));
     }
 
     void files()
@@ -571,6 +629,11 @@ private slots:
 
         QVERIFY(ui.click(QStringLiteral("nav-settings")));
         QVERIFY(ui.click(QStringLiteral("setUp")));
+        QVERIFY(ui.click(QStringLiteral("firstNo")));
+        QTRY_VERIFY(ui.find(QStringLiteral("notFirst")));
+        QVERIFY(ui.click(QStringLiteral("notFirstCheck")));
+        QVERIFY(ui.click(QStringLiteral("setUp"))); // still not set up, and asked again
+        QVERIFY(ui.click(QStringLiteral("firstYes")));
         QTRY_VERIFY_WITH_TIMEOUT(ui.find(QStringLiteral("recoveryKey")), 20000);
         QVERIFY(ui.find(QStringLiteral("recoveryKey"))->property("text").toString().size() > 20);
         QVERIFY(ui.click(QStringLiteral("recoverySaved")));

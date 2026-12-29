@@ -150,6 +150,12 @@ msgstr ""
 msgid "This chat is closed."
 msgstr ""
 
+msgid "Save again to replace it with your text, or cancel."
+msgstr ""
+
+msgid "This message was changed in the meantime. It now reads:"
+msgstr ""
+
 msgid "Editing your message"
 msgstr ""
 
@@ -221,6 +227,9 @@ msgid_plural "This device is verified. %1 message keys were restored."
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "Your other device is verified."
+msgstr ""
+
 msgid ""
 "This demo device is verified. Its keys are thrown away when the demo ends."
 msgstr ""
@@ -231,6 +240,9 @@ msgstr ""
 msgid "Encryption is not set up for this account yet."
 msgstr ""
 
+msgid "This device's encryption identity could not be found on the server."
+msgstr ""
+
 msgid ""
 "Your encryption identity changed on another device. Verify this device again."
 msgstr ""
@@ -238,10 +250,16 @@ msgstr ""
 msgid "This device is not verified yet, so it cannot read or send messages."
 msgstr ""
 
+msgid "Whether this device is verified could not be checked."
+msgstr ""
+
 msgid "Checking…"
 msgstr ""
 
 msgid "Device ID: %1"
+msgstr ""
+
+msgid "Check again"
 msgstr ""
 
 msgid ""
@@ -303,6 +321,21 @@ msgid "Setting up…"
 msgstr ""
 
 msgid "Set up encryption"
+msgstr ""
+
+msgid "Do you use Chat for the first time with this account?"
+msgstr ""
+
+msgid "Yes, set up encryption"
+msgstr ""
+
+msgid "No, I used it before"
+msgstr ""
+
+msgid ""
+"Then this account should already have an encryption identity, but the server "
+"does not show one. Nothing was changed. Ask whoever runs the server, and "
+"check again later."
 msgstr ""
 
 msgid "Verify with another device"
@@ -624,6 +657,9 @@ msgid ""
 msgstr ""
 
 msgid "Safety number"
+msgstr ""
+
+msgid "%1's key could not be checked right now. Try again later."
 msgstr ""
 
 msgid "You verified %1's key."

@@ -26,6 +26,27 @@ var (
 	ErrClosed = errors.New("this account is signed out")
 )
 
+// errOffList is ErrNotVerified for a device that was verified once.
+var errOffList error = offList{}
+
+type offList struct{}
+
+func (offList) Error() string {
+	return "this device is not on your list of verified devices any more, so nothing was changed"
+}
+
+func (offList) Is(err error) bool { return err == ErrNotVerified }
+
+// UncheckedError reports that whether this device is verified could not be found out: neither yes
+// nor no.
+type UncheckedError struct{ cause error }
+
+func (e *UncheckedError) Error() string {
+	return "could not check whether this device is still verified, so nothing was changed"
+}
+
+func (e *UncheckedError) Unwrap() error { return e.cause }
+
 // IdentityError is a verdict about an identity, list or pin set: never retried, never signed over.
 type IdentityError struct{ msg string }
 
@@ -44,6 +65,9 @@ const (
 	backupBatch     = 100
 	pinSyncAttempts = 3
 	listAttempts    = 5
+	// maxCountStep is how far past the newest count it could check a device signs one that only the
+	// server names (spec §3, "Counts").
+	maxCountStep = 1_000_000
 )
 
 // Engine is one account's encryption on this device. Its methods are safe for concurrent use and
@@ -217,11 +241,15 @@ func (e *Engine) publish() error {
 		return nil
 	}
 	if st.Identity != nil {
-		if err := e.enlist(st, st.Identity); err != nil {
+		on, err := e.formerListed(st, st.Identity)
+		if err == nil && on {
+			err = e.enlist(st, st.Identity)
+		}
+		if err != nil {
 			return err
 		}
 	}
-	st.PendingEnlistment = false
+	st.PendingEnlistment, st.Former = false, ""
 	return e.save(st)
 }
 
@@ -319,10 +347,13 @@ func (e *Engine) upload(st *State, newKeys int, fallback bool) (UploadResult, er
 // reregister replaces a device the server forgot with a fresh one, and records a notice. Room keys
 // and the identity stay; the new device lists itself in publish.
 func (e *Engine) reregister(st *State) error {
+	if !st.PendingEnlistment {
+		st.Former = st.DeviceID
+	}
 	if err := e.freshDevice(st); err != nil {
 		return err
 	}
-	st.Reregistered = true
+	st.Reregistered, st.SignedAgain = true, ""
 	st.PendingEnlistment = st.Identity != nil
 	if err := e.save(st); err != nil {
 		return err
@@ -356,12 +387,19 @@ func (e *Engine) update(f func(*State) error) error {
 	return e.save(st)
 }
 
-// DeleteDevice removes this device from the server.
+// DeleteDevice removes this device from the user's signed list, as far as that works now, and then
+// from the server.
 func (e *Engine) DeleteDevice() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.closed {
-		return ErrClosed
+	st, err := e.load()
+	if err != nil {
+		if e.closed {
+			return err
+		}
+	} else if st.Identity != nil {
+		// Signing out goes on without it: a server that forgets the device gives it no keys either.
+		_ = e.unlist(st, st.Identity)
 	}
 	return e.server.DeleteDevice(e.device.DeviceID)
 }
@@ -383,29 +421,131 @@ func (e *Engine) query(users []string) (string, []KeyBatch, error) {
 	return out[0].TenantID, out, nil
 }
 
-// judge looks users up and decides their devices against the synced pin set. First sights of
-// colleagues join the shared set before any of their devices is trusted.
-func (e *Engine) judge(st *State, users []string) (string, *evaluation, []KeyBatch, error) {
+// verdict is one look-up of this device and other users.
+type verdict struct {
+	*evaluation
+	tenant  string
+	batches []KeyBatch
+	// trusted: this exact device is on the user's newest signed list, with the identity's signature.
+	trusted bool
+}
+
+// judge looks this device and users up and decides their devices against the synced pin set. Only
+// a device that is itself trusted takes first sights of colleagues on; they join the shared set
+// before any of their devices is trusted. st needs an identity. The result is not committed.
+func (e *Engine) judge(st *State, users []string) (*verdict, error) {
+	id := st.Identity
+	all := []string{e.userID}
+	for _, u := range users {
+		if !slices.Contains(all, u) {
+			all = append(all, u)
+		}
+	}
+	var unshared bool // written only once this device is known to be trusted
+	if err := e.syncPins(st, id, pinWork{unshared: &unshared}); err != nil {
+		return nil, err
+	}
+	v, err := e.look(st, all)
+	if err != nil {
+		return nil, err
+	}
+	keys := e.device.Curve25519 + "\n" + e.device.Ed25519 + "\n" + e.device.XWingKey
+	if !v.trusted && st.SignedAgain != keys && slices.Contains(v.allowed[e.userID], e.device.DeviceID) {
+		// The list names this device, but the server shows it without its signature, or with others'.
+		if err := e.signSelf(id); err != nil {
+			if !refusal(err) {
+				return nil, err
+			}
+		} else {
+			st.SignedAgain = keys
+			if err := e.save(st); err != nil {
+				return nil, err
+			}
+			if v, err = e.look(st, all); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if v.trusted {
+		st.SignedAgain = ""
+	}
+	sights := v.staged.Pins
+	delete(sights, e.userID)
+	if v.trusted && (unshared || len(sights) > 0) {
+		if err := e.syncPins(st, id, pinWork{sights: sights}); err != nil {
+			return nil, err
+		}
+		if v.evaluation, err = evaluate(v.tenant, all, v.batches, &st.Trust); err != nil {
+			return nil, err
+		}
+		v.trusted = slices.Contains(v.targets, e.device)
+	}
+	if !v.trusted {
+		v.onlyKnown(st)
+	}
+	return v, nil
+}
+
+func (e *Engine) look(st *State, users []string) (*verdict, error) {
 	tenant, batches, err := e.query(users)
 	if err != nil {
-		return "", nil, nil, err
+		return nil, err
 	}
-	if st.Identity != nil {
-		if tenant != st.Identity.TenantID {
-			return "", nil, nil, identityErr("The server answered for another organisation.")
-		}
-		staged, err := evaluate(tenant, users, batches, &st.Trust)
-		if err != nil {
-			return "", nil, nil, err
-		}
-		sights := staged.staged.Pins
-		delete(sights, e.userID)
-		if err := e.syncPins(st, st.Identity, pinWork{sights: sights}); err != nil {
-			return "", nil, nil, err
-		}
+	if tenant != st.Identity.TenantID {
+		return nil, identityErr("The server answered for another organisation.")
 	}
 	ev, err := evaluate(tenant, users, batches, &st.Trust)
-	return tenant, ev, batches, err
+	if err != nil {
+		return nil, err
+	}
+	return &verdict{ev, tenant, batches, slices.Contains(ev.targets, e.device)}, nil
+}
+
+// onlyKnown leaves out everyone who was not pinned before, for a device that may not pin.
+func (v *verdict) onlyKnown(st *State) {
+	v.targets = slices.DeleteFunc(v.targets, func(t Target) bool {
+		if t.Bot {
+			owner := st.Trust.BotOwners[t.UserID]
+			return owner == "" || st.Trust.Pins[owner] == ""
+		}
+		return st.Trust.Pins[t.UserID] == ""
+	})
+	v.staged.Pins, v.staged.BotOwners, v.staged.PQ = nil, nil, nil
+}
+
+// refusal reports that the server took a request in and said no, unlike an outage.
+func refusal(err error) bool {
+	var r interface{ Refusal() bool }
+	return errors.Is(err, ErrConflict) || errors.Is(err, ErrUnknownDevice) || (errors.As(err, &r) && r.Refusal())
+}
+
+// stillVerified refuses unless this device passes, right now, the check its messages must pass.
+func (e *Engine) stillVerified(st *State) error {
+	if st.Identity == nil {
+		return ErrNotVerified
+	}
+	_, err := e.verifiedLook(st, nil)
+	return err
+}
+
+// verifiedLook is judge for work that only a verified device may do; it stores what it learnt.
+func (e *Engine) verifiedLook(st *State, users []string) (*verdict, error) {
+	v, err := e.judge(st, users)
+	var refused *IdentityError
+	switch {
+	case errors.As(err, &refused) || errors.Is(err, ErrClosed):
+		return nil, err
+	case err != nil:
+		return nil, &UncheckedError{err}
+	}
+	v.commit(&st.Trust)
+	if err := e.save(st); err != nil {
+		return nil, err
+	}
+	if !v.trusted {
+		return nil, errOffList
+	}
+	return v, nil
 }
 
 // matchesPin reports whether these are the identity keys pinned for a device, or none are yet.

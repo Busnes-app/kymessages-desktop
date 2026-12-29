@@ -19,6 +19,8 @@ type pinWork struct {
 	sights map[string]string // first sights to commit, user ID to fingerprint
 	accept *PendingChange
 	mark   *markWork
+	// unshared, unless nil, keeps the sync from writing: it says whether there was something to write.
+	unshared *bool
 }
 
 type markWork struct {
@@ -124,7 +126,9 @@ func (e *Engine) syncPinsOnce(st *State, id *Identity, priv *hybridsig.PrivateKe
 	}
 
 	counter := m.Pins.Counter
-	if !maps.Equal(merged, remote) {
+	if w.unshared != nil {
+		*w.unshared = !maps.Equal(merged, remote)
+	} else if !maps.Equal(merged, remote) {
 		if counter, err = e.writePins(id, priv, counter, merged); err != nil {
 			return err
 		}
@@ -297,8 +301,8 @@ func (e *Engine) MarkVerified(user, fingerprint string, verified bool) error {
 
 func (e *Engine) pinUpdate(w pinWork) error {
 	return e.update(func(st *State) error {
-		if st.Identity == nil {
-			return ErrNotVerified
+		if err := e.stillVerified(st); err != nil {
+			return err
 		}
 		return e.syncPins(st, st.Identity, w)
 	})
@@ -306,7 +310,7 @@ func (e *Engine) pinUpdate(w pinWork) error {
 
 // ContactKeys are the pinned colleagues to compare by safety number. A colleague whose key change
 // waits is left out: the change is shown instead. It looks users up first, so a member no message
-// was exchanged with yet can be compared too.
+// was exchanged with yet can be compared too, and only a verified device compares.
 func (e *Engine) ContactKeys(users []string) ([]ContactKey, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -314,12 +318,8 @@ func (e *Engine) ContactKeys(users []string) ([]ContactKey, error) {
 	if err != nil || st.Identity == nil {
 		return nil, err
 	}
-	_, ev, _, err := e.judge(st, users)
+	v, err := e.verifiedLook(st, users)
 	if err != nil {
-		return nil, err
-	}
-	ev.commit(&st.Trust)
-	if err := e.save(st); err != nil {
 		return nil, err
 	}
 	var out []ContactKey
@@ -328,11 +328,12 @@ func (e *Engine) ContactKeys(users []string) ([]ContactKey, error) {
 		if _, waiting := st.Trust.Pending[uid]; !ok || waiting || uid == e.userID {
 			continue
 		}
+		checked := v.seen[uid] == p.Fingerprint
 		n, err := SafetyNumber(st.Identity.Fingerprint, p.Fingerprint)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, ContactKey{uid, p.Fingerprint, n, p.Verified})
+		out = append(out, ContactKey{uid, p.Fingerprint, n, p.Verified && checked, checked})
 	}
 	return out, nil
 }

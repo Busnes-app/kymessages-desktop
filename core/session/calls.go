@@ -26,6 +26,7 @@ type args struct {
 	Room     string   `json:"room"`
 	Message  string   `json:"message"`
 	Text     string   `json:"text"`
+	Edited   int64    `json:"edited"`
 	ReplyTo  string   `json:"reply_to"`
 	Files    []string `json:"files"`
 	Path     string   `json:"path"`
@@ -49,8 +50,14 @@ type args struct {
 type Failure struct {
 	Message string `json:"message"`
 	// Code: "verify" (this device must be verified first), "signin" (the server wants a fresh
-	// sign-in), "offline", or "".
+	// sign-in), "offline", "unchecked" (whether this device is verified could not be found out),
+	// "nobody" (nobody else could read the message), "changed" (the edited message is not what it
+	// was), or "".
 	Code string `json:"code"`
+	// Of a "changed" message: what it reads, if it can be read here, and what "edit" takes as
+	// edited to replace that.
+	Now    *string `json:"now,omitempty"`
+	Edited int64   `json:"edited,omitempty"`
 }
 
 // Describe turns an error into what the UI shows.
@@ -58,7 +65,17 @@ func Describe(err error) Failure {
 	f := Failure{Message: sentence(err.Error())}
 	var refused *api.Error
 	var net *api.NetworkError
+	var unchecked *crypto.UncheckedError
+	var nobody *crypto.NoReaderError
+	var changed *chat.ChangedError
 	switch {
+	case errors.As(err, &changed):
+		f.Code, f.Edited = "changed", changed.Edited
+		if changed.Known {
+			f.Now = &changed.Now
+		}
+	case errors.As(err, &nobody):
+		f.Code = "nobody"
 	case errors.Is(err, crypto.ErrNotVerified):
 		f.Code = "verify"
 	case errors.As(err, &refused) && refused.NeedsFreshSignIn():
@@ -66,6 +83,8 @@ func Describe(err error) Failure {
 		f.Message = "The server wants a recent sign-in before this change. Sign out, sign in again and retry."
 	case errors.As(err, &net):
 		f.Code = "offline"
+	case errors.As(err, &unchecked):
+		f.Code = "unchecked"
 	}
 	return f
 }
@@ -319,9 +338,11 @@ func (a *App) accountCall(l *account, method string, in args) (any, error) {
 		a.notify(l)
 		return nil, nil
 	case "send":
-		return l.send(in)
+		m, err := l.send(in)
+		return m, l.named(err)
 	case "edit":
-		return c.Edit(in.Room, in.Message, in.Text)
+		m, err := c.Edit(in.Room, in.Message, in.Text, in.Edited)
+		return m, l.named(err)
 	case "delete":
 		return nil, c.Delete(in.Room, in.Message)
 	case "react":
@@ -353,6 +374,33 @@ func (a *App) accountCall(l *account, method string, in args) (any, error) {
 	}
 	return a.cryptoCall(l, method, in)
 }
+
+// named says whose changed identity keeps everybody else from reading a message.
+func (l *account) named(err error) error {
+	var nobody *crypto.NoReaderError
+	if !errors.As(err, &nobody) || nobody.Reason != crypto.ReaderChanged || len(nobody.Users) == 0 {
+		return err
+	}
+	var names []string
+	for _, id := range nobody.Users {
+		name := id
+		for _, u := range l.chat.Users() {
+			if u.ID == id {
+				name = u.Name()
+			}
+		}
+		names = append(names, name)
+	}
+	return &namedError{nobody, "nobody else could read this: first accept the changed identity of " + strings.Join(names, ", ")}
+}
+
+type namedError struct {
+	error
+	text string
+}
+
+func (e *namedError) Error() string { return e.text }
+func (e *namedError) Unwrap() error { return e.error }
 
 func (l *account) send(in args) (any, error) {
 	var files []chat.Upload
@@ -410,6 +458,9 @@ func (a *App) cryptoCall(l *account, method string, in args) (any, error) {
 			return nil, err
 		}
 		again, err := e.Reregistered()
+		if s.Problem != "" {
+			s.Problem = sentence(s.Problem)
+		}
 		return map[string]any{"state": s.State, "device_id": s.DeviceID, "fingerprint": s.Fingerprint, "changes": append([]crypto.PendingChange{}, s.Pending...), "problem": s.Problem, "reregistered": again}, err
 	case "dismissReregistered":
 		return changed(nil, e.DismissReregistered())
@@ -467,8 +518,18 @@ func (a *App) cryptoCall(l *account, method string, in args) (any, error) {
 		if l.offer == o {
 			l.offer, l.peer = nil, nil
 		}
+		l.approved = p.DeviceID
 		l.mu.Unlock()
 		return changed(nil, nil)
+	case "pollApproved": // whether the approved device is verified by now
+		l.mu.Lock()
+		id := l.approved
+		l.mu.Unlock()
+		if id == "" {
+			return nil, errors.New("start the verification again")
+		}
+		done, err := e.PeerVerified(id)
+		return map[string]bool{"verified": done}, err
 	case "cancelOffer":
 		o, _ := l.pairing()
 		l.mu.Lock()

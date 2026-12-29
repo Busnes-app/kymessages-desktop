@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"regexp"
 	"slices"
 
@@ -42,7 +43,7 @@ const (
 )
 
 var (
-	errDamaged = errors.New(damagedMessage)
+	errDamaged = crypto.Refuse(damagedMessage)
 	refRE      = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
 	rowRE      = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 )
@@ -55,36 +56,41 @@ type content struct {
 }
 
 func parseProvenance(raw json.RawMessage) (p provenance, rowsKnown bool, err error) {
-	var in struct {
-		Kind  string
-		Ref   string
-		Files *int
-		Rows  *[]string
-	}
-	if json.Unmarshal(raw, &in) != nil {
+	var all map[string]json.RawMessage // by exact name: encoding/json alone would take "Kind" too
+	if json.Unmarshal(raw, &all) != nil {
 		return p, false, errDamaged
 	}
-	switch in.Kind {
+	get := func(name string, to any) bool {
+		v, ok := all[name]
+		return ok && string(v) != "null" && json.Unmarshal(v, to) == nil
+	}
+	if !get("kind", &p.Kind) {
+		return p, false, errDamaged
+	}
+	switch p.Kind {
 	case "legacy":
-		if in.Rows == nil {
-			return provenance{Kind: "legacy"}, false, nil
+		if _, ok := all["rows"]; !ok {
+			return p, false, nil
+		}
+		if !get("rows", &p.Rows) || len(p.Rows) > MaxFiles {
+			return p, false, errDamaged
 		}
 		seen := map[string]bool{}
-		for _, r := range *in.Rows {
+		for _, r := range p.Rows {
 			if !rowRE.MatchString(r) || seen[r] {
 				return p, false, errDamaged
 			}
 			seen[r] = true
 		}
-		if len(seen) > MaxFiles {
-			return p, false, errDamaged
-		}
-		return provenance{Kind: "legacy", Rows: *in.Rows}, true, nil
+		return p, true, nil
 	case "e5":
-		if !refRE.MatchString(in.Ref) || in.Files == nil || *in.Files < 0 || *in.Files > MaxFiles {
+		var n float64
+		if !get("ref", &p.Ref) || !refRE.MatchString(p.Ref) || !get("files", &n) || n < 0 || n > MaxFiles || n != math.Trunc(n) {
 			return p, false, errDamaged
 		}
-		return provenance{Kind: "e5", Ref: in.Ref, Files: in.Files}, true, nil
+		files := int(n)
+		p.Files = &files
+		return p, true, nil
 	}
 	return p, false, errDamaged
 }

@@ -195,9 +195,9 @@ func (c Chat) Send(room, ciphertext, replyTo, key string, attachments []string) 
 	return c.message("POST", roomPath(room)+"/messages", in)
 }
 
-// Edit replaces a message's ciphertext.
-func (c Chat) Edit(room, id, ciphertext string) (Message, error) {
-	return c.message("PATCH", messagePath(room, id), obj{"encoding": encoding, "body": ciphertext})
+// Edit replaces a message's ciphertext if it was last edited at expected (0: never).
+func (c Chat) Edit(room, id, ciphertext string, expected int64) (Message, error) {
+	return c.message("PATCH", messagePath(room, id), obj{"encoding": encoding, "body": ciphertext, "expected_edited_at": expected})
 }
 
 // Delete deletes a message for everyone.

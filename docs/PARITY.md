@@ -1,6 +1,7 @@
 # Parity with the Android app
 
-Compared with KyMessages-for-Android at `e238ff8`. Update this with every change to a row.
+Compared with KyMessages-for-Android at `e238ff8`. Edits and device checks follow the E2EE
+spec of KyMessages-Native at `936795b4`. Update this with every change to a row.
 
 | Feature | Linux | Notes |
 | --- | --- | --- |
@@ -12,7 +13,7 @@ Compared with KyMessages-for-Android at `e238ff8`. Update this with every change
 | Offline demo | done | Files work in it here |
 | Channels and direct messages | done | |
 | Send, reply, react, delete, load older | done | |
-| Edit | done | Keeps the provenance the server's rules ask for |
+| Edit | done | Versions as in the spec, with its vectors. An edit of a message that changed meanwhile asks first. |
 | Threads | done | A message with its replies. The server has only `reply_to`. |
 | Encrypted files | done | Up to the server's limit |
 | Image previews in the chat | missing | Files are saved, not shown |
