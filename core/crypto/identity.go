@@ -32,7 +32,7 @@ type Status struct {
 	Fingerprint string          `json:"fingerprint"`
 	Pending     []PendingChange `json:"pending"`
 	// Problem says why this device is not Verified although it holds the identity: the server's
-	// device list is not one to trust.
+	// device list is not one to trust, or it shows no identity at all.
 	Problem string `json:"problem"`
 }
 
@@ -61,6 +61,7 @@ func (e *Engine) Status() (Status, error) {
 	if ans.Master == nil {
 		if st.Identity != nil && st.Identity.TenantID == ans.TenantID {
 			out.State = Moved // this device holds one, so "none" is not the server's to say
+			out.Problem = "the server shows no encryption identity for this account any more. This device keeps its own"
 		}
 		return out, nil
 	}
