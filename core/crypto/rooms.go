@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Busnes-app/ky-primitives/hybridsig"
 	"github.com/Busnes-app/ky-primitives/xwing"
 
 	"github.com/Busnes-app/kymessages-desktop/core/e2eeid"
