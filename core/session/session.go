@@ -47,12 +47,15 @@ type App struct {
 	// order keeps events in the order things happened: nothing about an account is said after
 	// close, and no older state after a newer one. Taken before mu.
 	order sync.Mutex
+	// keyring is held from reading the vault to writing it. Taken before mu.
+	keyring sync.Mutex
 
 	mu      sync.Mutex // guards what follows; never held across a request
 	live    *account
 	expired *saved      // an account whose session ended but whose data is still here
 	mfa     *pendingMFA // a sign-in waiting for its second step
 	noVault bool        // the Secret Service cannot be used
+	retire  []retirement
 }
 
 type pendingMFA struct {
@@ -182,7 +185,9 @@ func (a *App) accountDir(origin, user string) string {
 func (a *App) Restore() error {
 	a.flow.Lock()
 	defer a.flow.Unlock()
-	s, err := load(a.cfg.Vault)
+	a.keyring.Lock()
+	s, err := a.load()
+	a.keyring.Unlock()
 	a.mu.Lock()
 	a.noVault = err != nil
 	busy := a.live != nil
@@ -208,36 +213,47 @@ func (a *App) Restore() error {
 // adopt starts a new session, keeping the account's local data if it was here before.
 func (a *App) adopt(client *api.Client, in api.SignedIn) error {
 	s := saved{Origin: client.Origin, Pin: client.Pin, Token: in.Token, Account: in.Account}
-	old, err := load(a.cfg.Vault)
+	kv, err := a.keep(&s)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.noVault, a.mfa = kv == nil, nil
+	a.mu.Unlock()
+	if kv == nil {
+		return a.start(s, client.WithToken(s.Token), store.NewMemory(), true)
+	}
+	return a.start(s, client.WithToken(s.Token), kv, false)
+}
+
+// keep saves s with the key to its files, and opens them. Without a Secret Service there are none.
+func (a *App) keep(s *saved) (store.KV, error) {
+	a.keyring.Lock()
+	defer a.keyring.Unlock()
+	old, err := a.load()
 	if err == nil {
 		if old != nil && old.sameAccount(s.Origin, s.Account.ID) && len(old.Key) == store.KeySize {
 			s.Key = old.Key
 		} else {
 			if old != nil {
+				a.retireSaved(old)
 				err = os.RemoveAll(a.accountDir(old.Origin, old.Account.ID))
 			}
 			// A folder left without its key can never be read again.
 			err = errors.Join(err, os.RemoveAll(a.accountDir(s.Origin, s.Account.ID)))
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if s.Key, err = store.NewKey(); err != nil {
-				return err
+				return nil, err
 			}
 		}
-		err = save(a.cfg.Vault, s)
+		err = a.save(s)
 	}
-	a.mu.Lock()
-	a.noVault, a.mfa = err != nil, nil
-	a.mu.Unlock()
-	var kv store.KV = store.NewMemory()
-	if err == nil {
-		if kv, err = store.Open(a.accountDir(s.Origin, s.Account.ID), s.Key); err != nil {
-			return err
-		}
-		return a.start(s, client.WithToken(s.Token), kv, false)
+	if err != nil {
+		return nil, nil
 	}
-	return a.start(s, client.WithToken(s.Token), kv, true)
+	return store.Open(a.accountDir(s.Origin, s.Account.ID), s.Key)
 }
 
 func (a *App) start(s saved, client *api.Client, kv store.KV, memory bool) error {
@@ -329,25 +345,39 @@ func (a *App) SignOut() error {
 	if err != nil {
 		return a.forgetExpired()
 	}
+	removed := true
 	if !l.demo {
-		// Best effort: signing out must work offline too.
-		_ = l.crypto.DeleteDevice()
+		// Signing out must work offline too. What it cannot finish is noted.
+		removed = l.crypto.DeleteDevice() == nil
 		_ = l.client.SignOut()
 	}
 	a.close()
 	defer a.emitState()
-	return a.erase(l)
+	return a.erase(l, removed)
 }
 
-func (a *App) erase(l *account) error {
-	err := l.kv.Clear()
+// erase removes what is kept of l, which has ended. Unless its device was removed from the account,
+// that is noted first, outside of what is erased, for the account's next verified device here.
+func (a *App) erase(l *account, removed bool) error {
 	if l.demo {
-		return err
+		return l.kv.Clear()
+	}
+	a.keyring.Lock()
+	defer a.keyring.Unlock()
+	if !removed {
+		a.mu.Lock()
+		a.addRetirement(retirement{l.Origin, l.Account.ID, l.crypto.DeviceID()})
+		a.mu.Unlock()
 	}
 	if !l.memory {
-		err = errors.Join(err, a.cfg.Vault.Clear(), os.RemoveAll(a.accountDir(l.Origin, l.Account.ID)))
+		return errors.Join(a.save(nil), l.kv.Clear(), os.RemoveAll(a.accountDir(l.Origin, l.Account.ID)))
 	}
-	return err
+	if !removed {
+		if s, err := a.load(); err == nil { // the Secret Service may be back
+			_ = a.save(s)
+		}
+	}
+	return l.kv.Clear()
 }
 
 // forgetExpired erases an account whose session had already ended.
@@ -360,7 +390,10 @@ func (a *App) forgetExpired() error {
 		return ErrSignedOut
 	}
 	defer a.emitState()
-	return errors.Join(a.cfg.Vault.Clear(), os.RemoveAll(a.accountDir(s.Origin, s.Account.ID)))
+	a.keyring.Lock()
+	defer a.keyring.Unlock()
+	a.retireSaved(s)
+	return errors.Join(a.save(nil), os.RemoveAll(a.accountDir(s.Origin, s.Account.ID)))
 }
 
 // Quit stops the account and keeps its data.
@@ -413,17 +446,22 @@ func (a *App) endIfRejected(l *account) (ended bool) {
 		}
 		a.close()
 		if verdict == api.SessionRevoked {
-			if err := a.erase(l); err != nil {
+			if err := a.erase(l, false); err != nil {
 				a.emit("error", Describe(err).Message)
 			}
 			a.emit("ended", "This device was signed out from another device, so its messages were removed.")
 		} else {
 			s := l.saved
 			s.Token = ""
-			if !l.memory && save(a.cfg.Vault, s) == nil {
-				a.mu.Lock()
-				a.expired = &s
-				a.mu.Unlock()
+			if !l.memory {
+				a.keyring.Lock()
+				err := a.save(&s)
+				a.keyring.Unlock()
+				if err == nil {
+					a.mu.Lock()
+					a.expired = &s
+					a.mu.Unlock()
+				}
 			}
 			a.emit("ended", "Your session ended. Sign in again to continue.")
 		}
@@ -560,9 +598,11 @@ func (a *App) step(ctx context.Context, l *account, published *bool) (err error)
 		}
 		a.emitFor(l, "crypto", nil)
 	}
+	err = a.finishRetirements(l)
 	if mail {
-		err = l.chat.Receive()
-		mail = err != nil
+		rerr := l.chat.Receive()
+		mail = rerr != nil
+		err = errors.Join(err, rerr)
 	}
 	if keys {
 		rerr := l.chat.Retry()

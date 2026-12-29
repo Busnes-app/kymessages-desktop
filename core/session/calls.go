@@ -466,17 +466,22 @@ func (a *App) cryptoCall(l *account, method string, in args) (any, error) {
 		return changed(nil, e.DismissReregistered())
 	case "acceptChange":
 		return changed(nil, e.AcceptChange(in.Change))
+	case "cancelSetup":
+		e.CancelSetup()
+		return nil, nil
 	}
 	if l.demo {
 		return nil, errors.New("the demo account is already set up")
 	}
 	switch method {
-	case "setup":
-		r, err := e.Setup(in.Reset)
+	case "setup": // shows the recovery key; confirmSetup publishes, once the user has saved it
+		r, err := e.PrepareSetup(in.Reset)
 		if err != nil {
 			return nil, err
 		}
-		return changed(map[string]string{"recovery_key": r.RecoveryKey}, nil)
+		return map[string]string{"recovery_key": r.RecoveryKey}, nil
+	case "confirmSetup":
+		return changed(nil, e.ConfirmSetup())
 	case "recover":
 		n, err := e.Restore(in.Key)
 		return changed(map[string]int{"restored": n}, err)
