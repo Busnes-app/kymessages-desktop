@@ -185,7 +185,7 @@ func TestStatusTrustsOnlyASignedCurrentList(t *testing.T) {
 	show("a newer list without this device", list(current.Epoch+1, other), crypto.Unverified, false)
 	show("the list from before the removal", &current, crypto.Unverified, true)
 	show("two lists at one epoch", list(current.Epoch+1, me, other), crypto.Unverified, true)
-	show("a newer list with it", list(current.Epoch+2, me, other), crypto.Unverified, true)
+	show("a newer list with it", list(current.Epoch+2, me, other), crypto.Verified, false)
 }
 
 func TestServerCannotDenyAnIdentityThisDeviceHolds(t *testing.T) {

@@ -79,6 +79,7 @@ type account struct {
 	unread    int
 	offer     *crypto.Offer
 	peer      *crypto.Peer
+	approved  string // the device last approved
 	join      *crypto.Join
 	rejection bool
 }

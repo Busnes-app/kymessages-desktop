@@ -261,7 +261,7 @@ func (s *ChatSession) Send(room, ciphertext, replyTo, key string, attachments []
 }
 
 // Edit implements chat.Server.
-func (s *ChatSession) Edit(room, id, ciphertext string) (out api.Message, err error) {
+func (s *ChatSession) Edit(room, id, ciphertext string, expected int64) (out api.Message, err error) {
 	err = s.do(func() (string, error) {
 		_, m, err := s.find(room, id)
 		if err != nil {
@@ -269,6 +269,9 @@ func (s *ChatSession) Edit(room, id, ciphertext string) (out api.Message, err er
 		}
 		if m.SenderID != s.me || m.Gone() {
 			return "", &api.Error{Status: 403, Message: "Not allowed"}
+		}
+		if m.EditedAt != expected {
+			return "", &api.Error{Status: 409, Message: "This message has changed"}
 		}
 		if m.OriginalBody == "" && len(m.Attachments) > 0 {
 			m.OriginalBody = m.Body

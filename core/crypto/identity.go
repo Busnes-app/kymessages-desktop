@@ -21,7 +21,8 @@ const (
 	NoIdentity = "none"       // the user has no identity yet: Setup
 	Unverified = "unverified" // it exists, this device does not hold or is not on it
 	Verified   = "verified"
-	Moved      = "moved" // it was reset on another device
+	Moved      = "moved"     // it was reset on another device
+	Unchecked  = "unchecked" // it could not be found out: neither verified nor not
 )
 
 // Status is this device's place in the user's identity.
@@ -36,8 +37,8 @@ type Status struct {
 }
 
 // Status asks the server for the user's identity and compares it with this device's. Verified takes
-// a device list that the identity signed, that is no older than one already seen, and that has this
-// device on it; the server's word is never enough.
+// the same check as sending a message; the server's word is never enough. A check that could not be
+// finished is Unchecked, with the reason as the Problem.
 func (e *Engine) Status() (Status, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -46,9 +47,16 @@ func (e *Engine) Status() (Status, error) {
 		return Status{}, err
 	}
 	out := Status{State: NoIdentity, DeviceID: e.device.DeviceID, Pending: sortedPending(st)}
+	unchecked := func(err error) (Status, error) {
+		if errors.Is(err, ErrClosed) {
+			return Status{}, err
+		}
+		out.State, out.Problem = Unchecked, err.Error()
+		return out, nil
+	}
 	ans, err := e.server.Master()
 	if err != nil {
-		return out, err
+		return unchecked(err)
 	}
 	if ans.Master == nil {
 		if st.Identity != nil && st.Identity.TenantID == ans.TenantID {
@@ -70,17 +78,58 @@ func (e *Engine) Status() (Status, error) {
 	default:
 		out.State = Unverified
 		listed, err := e.listed(ans.Master, pub)
+		if err == nil && listed {
+			listed, err = e.passes()
+		}
 		var refused *IdentityError
 		switch {
 		case errors.As(err, &refused):
 			out.Problem = refused.Error()
 		case err != nil:
-			return out, err
+			return unchecked(err)
 		case listed:
 			out.State = Verified
 		}
+		if st, err := e.read(); err == nil {
+			out.Pending = sortedPending(st)
+		}
 	}
 	return out, nil
+}
+
+// passes reports whether this device passes the check its messages must pass.
+func (e *Engine) passes() (bool, error) {
+	st, err := e.load()
+	if err != nil {
+		return false, err
+	}
+	v, err := e.judge(st, nil)
+	if err != nil {
+		return false, err
+	}
+	v.commit(&st.Trust)
+	return v.trusted, e.save(st)
+}
+
+// PeerVerified reports whether another device of this user is verified by now: signed by the
+// identity and on its list.
+func (e *Engine) PeerVerified(deviceID string) (bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, err := e.load()
+	if err != nil {
+		return false, err
+	}
+	if st.Identity == nil {
+		return false, ErrNotVerified
+	}
+	v, err := e.verifiedLook(st, nil)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(v.targets, func(t Target) bool {
+		return t.UserID == e.userID && t.DeviceID == deviceID
+	}), nil
 }
 
 // listed reports whether m's device list names this device, once the list has passed the same
@@ -148,6 +197,13 @@ func (e *Engine) Setup(reset bool) (SetupResult, error) {
 			expected = ans.Master.Version
 		} else if !reset && st.Identity != nil && st.Identity.TenantID == ans.TenantID {
 			return none, errors.New("this device already holds an encryption identity, which the server left out; start over with new keys only if you reset it")
+		}
+		var known int64
+		if id := st.Identity; id != nil && id.TenantID == ans.TenantID && id.Version <= expected {
+			known = id.Version
+		}
+		if !plausible(expected, known) {
+			return none, identityErr("The server named an unusable identity version. Nothing was changed.")
 		}
 		if p == nil || p.ExpectedVersion != expected {
 			if p, err = newSetup(ans.TenantID, expected); err != nil {
@@ -314,6 +370,9 @@ func (e *Engine) adopt(ans MasterAnswer, masterSeed, backupSeed []byte, wantFP s
 		TenantID: ans.TenantID, Version: m.Version, MasterKey: m.MasterKey.MasterKey, Fingerprint: fp,
 		MasterSeed: masterSeed, BackupKey: m.BackupKey.PublicKey, BackupSeed: backupSeed, BackupGeneration: m.BackupGeneration,
 	}
+	if !plausible(id.BackupGeneration, 0) {
+		return 0, errGeneration
+	}
 	if m.DeviceList != nil && !validList(id.TenantID, e.userID, id.Version, m.DeviceList, pub) {
 		return 0, identityErr("The server's device list is not signed by the recovered identity.")
 	}
@@ -345,7 +404,7 @@ func (e *Engine) adopt(ans MasterAnswer, masterSeed, backupSeed []byte, wantFP s
 func (e *Engine) observeList(st *State, id *Identity, l *DeviceList) error {
 	key := markKey(id.TenantID, e.userID, id.Fingerprint, id.Version)
 	mark := lookup(st.Trust.ListMarks, key)
-	if mark != nil && mark.Forked {
+	if mark != nil && mark.Forked && (l == nil || l.Epoch <= mark.Epoch) {
 		return identityErr("The server showed two different device lists for this identity.")
 	}
 	if l == nil {
@@ -382,9 +441,16 @@ func (e *Engine) ownMaster(id *Identity, pub *hybridsig.PublicKey) (*OwnMaster, 
 	return m, nil
 }
 
-// enlist cross-signs this device and adds it to the signed device list, reserving the next epoch
-// before signing it.
-func (e *Engine) enlist(st *State, id *Identity) error {
+// plausible reports whether count, which only the server named, may be signed or kept by a device
+// whose newest checked count is known.
+func plausible(count, known int64) bool {
+	return count >= 0 && count < maxCount && count-known <= maxCountStep
+}
+
+var errGeneration = identityErr("The server named an unusable generation of the key backup. Nothing was changed.")
+
+// signSelf gives the server the identity's signature over this device's keys.
+func (e *Engine) signSelf(id *Identity) error {
 	priv, err := id.master()
 	if err != nil {
 		return err
@@ -398,11 +464,56 @@ func (e *Engine) enlist(st *State, id *Identity) error {
 	if err != nil {
 		return err
 	}
-	if err := e.server.SignDevice(e.device.DeviceID, id.Version, b64(sig), e.device.XWingKey); err != nil {
+	return e.server.SignDevice(e.device.DeviceID, id.Version, b64(sig), e.device.XWingKey)
+}
+
+// enlist cross-signs this device and adds it to the signed device list.
+func (e *Engine) enlist(st *State, id *Identity) error {
+	if err := e.signSelf(id); err != nil {
+		return err
+	}
+	return e.editList(st, id, true)
+}
+
+// unlist takes this device off the signed device list.
+func (e *Engine) unlist(st *State, id *Identity) error { return e.editList(st, id, false) }
+
+// formerListed reports whether the device this one stands in for is still on the user's list: a
+// device that was taken off does not come back by itself.
+func (e *Engine) formerListed(st *State, id *Identity) (bool, error) {
+	if st.Former == "" {
+		return true, nil // stored before Former was
+	}
+	priv, err := id.master()
+	if err != nil {
+		return false, err
+	}
+	l, err := e.ownList(st, id, priv)
+	return l != nil && slices.Contains(l.DeviceIDs, st.Former), err
+}
+
+// ownList is the user's current device list (nil if there never was one), signed by id and no
+// older than one already seen.
+func (e *Engine) ownList(st *State, id *Identity, priv *hybridsig.PrivateKey) (*DeviceList, error) {
+	m, err := e.ownMaster(id, priv.Public())
+	if err != nil {
+		return nil, err
+	}
+	if m.DeviceList != nil && !validList(id.TenantID, e.userID, id.Version, m.DeviceList, priv.Public()) {
+		return nil, identityErr("The server's device list is not signed by this identity.")
+	}
+	return m.DeviceList, e.observeList(st, id, m.DeviceList)
+}
+
+// editList puts this device on the signed device list or takes it off, reserving the next epoch
+// before signing it.
+func (e *Engine) editList(st *State, id *Identity, on bool) error {
+	priv, err := id.master()
+	if err != nil {
 		return err
 	}
 	for range listAttempts {
-		done, err := e.enlistOnce(st, id, priv)
+		done, err := e.editListOnce(st, id, priv, on)
 		if done || (err != nil && !errors.Is(err, ErrConflict)) {
 			return err
 		}
@@ -410,27 +521,25 @@ func (e *Engine) enlist(st *State, id *Identity) error {
 	return ErrConflict
 }
 
-func (e *Engine) enlistOnce(st *State, id *Identity, priv *hybridsig.PrivateKey) (bool, error) {
-	m, err := e.ownMaster(id, priv.Public())
+func (e *Engine) editListOnce(st *State, id *Identity, priv *hybridsig.PrivateKey, on bool) (bool, error) {
+	l, err := e.ownList(st, id, priv)
 	if err != nil {
 		return false, err
 	}
-	if m.DeviceList != nil && !validList(id.TenantID, e.userID, id.Version, m.DeviceList, priv.Public()) {
-		return false, identityErr("The server's device list is not signed by this identity.")
-	}
-	if err := e.observeList(st, id, m.DeviceList); err != nil {
-		return false, err
-	}
-	var ids []string
+	ids := []string{}
 	var expected int64
-	if m.DeviceList != nil {
-		ids, expected = slices.Clone(m.DeviceList.DeviceIDs), m.DeviceList.Epoch
+	if l != nil {
+		ids, expected = append(ids, l.DeviceIDs...), l.Epoch
 	}
-	if slices.Contains(ids, e.device.DeviceID) {
+	if slices.Contains(ids, e.device.DeviceID) == on {
 		return true, nil
 	}
-	ids = append(ids, e.device.DeviceID)
-	slices.Sort(ids)
+	if on {
+		ids = append(ids, e.device.DeviceID)
+		slices.Sort(ids)
+	} else {
+		ids = slices.DeleteFunc(ids, func(d string) bool { return d == e.device.DeviceID })
+	}
 	digest := e2eeid.DeviceListDigest(ids)
 	rsig, err := priv.Sign(e2eeid.DomainDeviceListReserve, e2eeid.DeviceListReserveMessage(id.TenantID, e.userID, id.Version, expected, digest))
 	if err != nil {
@@ -441,8 +550,8 @@ func (e *Engine) enlistOnce(st *State, id *Identity, priv *hybridsig.PrivateKey)
 	if err != nil {
 		return false, err
 	}
-	if epoch <= expected {
-		return false, identityErr("The server granted a device list epoch out of order.")
+	if epoch <= expected || !plausible(epoch, expected) {
+		return false, identityErr("The server granted an unusable device list epoch. Nothing was changed.")
 	}
 	msg, err := e2eeid.DeviceListMessage(id.TenantID, e.userID, id.Version, epoch, ids)
 	if err != nil {
@@ -500,8 +609,8 @@ func (e *Engine) OfferVerification() (*Offer, error) {
 	if err != nil {
 		return nil, err
 	}
-	if st.Identity == nil {
-		return nil, ErrNotVerified
+	if err := e.stillVerified(st); err != nil {
+		return nil, err
 	}
 	p, err := e.server.StartPairing(e.device.DeviceID)
 	if err != nil {
@@ -551,8 +660,8 @@ func (e *Engine) Approve(o *Offer, peer *Peer) error {
 	if err != nil {
 		return err
 	}
-	if st.Identity == nil {
-		return ErrNotVerified
+	if err := e.stillVerified(st); err != nil {
+		return err
 	}
 	pub, err := parseXWing(peer.ephemeral)
 	if err != nil {
@@ -765,6 +874,9 @@ func (e *Engine) FlushBackup() (int, error) {
 			if merr != nil {
 				return stored, merr
 			}
+			if m.BackupGeneration < id.BackupGeneration || !plausible(m.BackupGeneration, id.BackupGeneration) {
+				return stored, errGeneration
+			}
 			id.BackupGeneration = m.BackupGeneration
 			res, err = write()
 		}
@@ -898,6 +1010,8 @@ type ContactKey struct {
 	Fingerprint  string `json:"fingerprint"`
 	SafetyNumber string `json:"safety_number"`
 	Verified     bool   `json:"verified"`
+	// Checked: the server showed exactly this key, signed, just now. Without it nothing is Verified.
+	Checked bool `json:"checked"`
 }
 
 // SafetyNumber is the shared v1 safety number of two fingerprints, in either order.

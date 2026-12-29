@@ -92,20 +92,24 @@ type devicePin struct {
 // State is everything the engine keeps for one account. It is stored whole and atomically, and
 // only encrypted; the vodozemac pickles inside are also encrypted under the store's pickle key.
 type State struct {
-	DeviceID          string                    `json:"device_id"`
-	Registered        bool                      `json:"registered"`
-	FallbackGenerated bool                      `json:"fallback_generated"`
-	Reregistered      bool                      `json:"reregistered,omitempty"`
-	PendingEnlistment bool                      `json:"pending_enlistment,omitempty"`
-	Account           string                    `json:"account"`
-	XWingSeed         []byte                    `json:"xwing_seed"`
-	XWingPublic       string                    `json:"xwing_public"`
-	Identity          *Identity                 `json:"identity,omitempty"`
-	PendingSetup      *PendingSetup             `json:"pending_setup,omitempty"`
-	PendingAdoption   *PendingAdoption          `json:"pending_adoption,omitempty"`
-	Olm               map[string]*OlmEntry      `json:"olm"`
-	Outbound          map[string]*OutboundEntry `json:"outbound"`
-	Inbound           map[string]*InboundEntry  `json:"inbound"`
+	DeviceID          string `json:"device_id"`
+	Registered        bool   `json:"registered"`
+	FallbackGenerated bool   `json:"fallback_generated"`
+	Reregistered      bool   `json:"reregistered,omitempty"`
+	PendingEnlistment bool   `json:"pending_enlistment,omitempty"`
+	// Former is the device a pending enlistment stands in for: the new one is listed only if it was.
+	Former string `json:"former,omitempty"`
+	// SignedAgain is set while this device has signed its keys again and the server has not shown it.
+	SignedAgain     string                    `json:"signed_again,omitempty"`
+	Account         string                    `json:"account"`
+	XWingSeed       []byte                    `json:"xwing_seed"`
+	XWingPublic     string                    `json:"xwing_public"`
+	Identity        *Identity                 `json:"identity,omitempty"`
+	PendingSetup    *PendingSetup             `json:"pending_setup,omitempty"`
+	PendingAdoption *PendingAdoption          `json:"pending_adoption,omitempty"`
+	Olm             map[string]*OlmEntry      `json:"olm"`
+	Outbound        map[string]*OutboundEntry `json:"outbound"`
+	Inbound         map[string]*InboundEntry  `json:"inbound"`
 	// Covers are copies that reach earlier messages than the primary session of the same key.
 	Covers      map[string]*InboundEntry `json:"covers"`
 	BackupQueue map[string]bool          `json:"backup_queue"`
@@ -145,7 +149,11 @@ type Store interface {
 	Save(*State) error
 	// SeenOwner is the message ID a Megolm ratchet slot was first opened for ("" if none).
 	SeenOwner(slot string) (string, error)
-	RecordSeen(slot, messageID string) error
+	// Shown is the newest version shown of a message, by room, sender and ID (nil if none is kept).
+	Shown(message string) (*Version, error)
+	// RecordSeen gives slot to messageID and, unless v is nil, keeps v as the newest version shown
+	// of message, both in one step.
+	RecordSeen(slot, messageID, message string, v *Version) error
 	Clear() error
 }
 

@@ -121,7 +121,7 @@ func TestWorkSurvivesALostRequest(t *testing.T) {
 			u.wait("the first sync", func() bool { return len(page(ids[0])) == 3 && len(page(ids[1])) == 3 })
 
 			for i, room := range ids {
-				_, err := bob.Edit(room, sent[3*i].ID, "edited")
+				_, err := bob.Edit(room, sent[3*i].ID, "edited", 0)
 				check(err)
 				check(bob.Delete(room, sent[3*i+1].ID))
 				check(bob.React(room, sent[3*i+2].ID, "👍", true))

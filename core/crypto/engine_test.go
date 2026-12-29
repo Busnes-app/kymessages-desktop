@@ -3,6 +3,7 @@ package crypto_test
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -227,7 +228,13 @@ func TestIdentityChangeBlocksUntilAccepted(t *testing.T) {
 	}
 	_, err = bob.Setup(true)
 	ok(t, err)
-	ct := send(t, alice, "the text two", "bob")
+	var none *crypto.NoReaderError
+	if err := alice.CanSend([]string{"alice", "bob"}); !errors.As(err, &none) || none.Reason != crypto.ReaderChanged || !slices.Equal(none.Users, []string{"bob"}) {
+		t.Errorf("before sending to nobody but a changed identity: %v", err)
+	}
+	carol, _ := verified(t, k, "carol")
+	ct := send(t, alice, "the text two", "bob", "carol")
+	read(t, carol, "m2", "alice", ct, "the text two")
 	_, err = bob.Receive()
 	ok(t, err)
 	var w *crypto.WaitingError
