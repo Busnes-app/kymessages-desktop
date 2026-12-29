@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"testing"
@@ -84,6 +85,68 @@ func TestJournal(t *testing.T) {
 		}
 		if err := open(t, dir, key).Append("log", nil); err == nil {
 			t.Error("appended to a damaged journal")
+		}
+	}
+}
+
+// A damaged length is not a cut-off tail while its own record or anything after it is whole.
+func TestJournalWithADamagedLength(t *testing.T) {
+	dir := t.TempDir()
+	key, _ := NewKey()
+	f := open(t, dir, key)
+	path := f.path("log")
+	var starts []int
+	for _, r := range []string{"one", "the second", "3", "number four", "5"} {
+		raw, _ := os.ReadFile(path)
+		starts = append(starts, len(raw))
+		if err := f.Append("log", []byte(r)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole, _ := os.ReadFile(path)
+	damage := func(at int, records ...int) []byte {
+		data := bytes.Clone(whole)
+		for _, i := range records {
+			data[starts[i]+at] ^= 0x40 // at 1, the length is now far more than the file
+		}
+		return data
+	}
+	both := damage(1, 1)
+	both[starts[1]+10] ^= 1
+	cases := map[string][]byte{
+		"first":                      damage(1, 0),
+		"middle":                     damage(1, 2),
+		"middle, and the next too":   damage(1, 1, 2),
+		"all but the last":           damage(1, 0, 1, 2, 3),
+		"middle, with its record":    both,
+		"last":                       damage(1, 4),
+		"middle, then a cut one":     damage(1, 3)[:len(whole)-3],
+		"middle, then two, one cut":  damage(1, 2)[:len(whole)-3],
+		"last, then much of nothing": append(damage(1, 4), make([]byte, 5000)...),
+		"longer than any record":     append(append(bytes.Clone(whole), 0, 0x40, 0, 0), make([]byte, maxTail+1)...),
+	}
+	for name, bad := range cases {
+		_ = os.WriteFile(path, bad, 0o600)
+		if recs, err := open(t, dir, key).Records("log"); !errors.Is(err, ErrDamaged) || recs != nil {
+			t.Errorf("%s: %d records, %v", name, len(recs), err)
+		}
+		if err := open(t, dir, key).Append("log", nil); !errors.Is(err, ErrDamaged) {
+			t.Errorf("%s: appended: %v", name, err)
+		}
+		if now, _ := os.ReadFile(path); !bytes.Equal(now, bad) {
+			t.Errorf("%s: the journal went from %d to %d bytes", name, len(bad), len(now))
+		}
+	}
+	// A long record that a crash cut is dropped too, and soon.
+	_ = os.WriteFile(path, append(append(bytes.Clone(whole), 0, 0x40, 0, 0), bytes.Repeat([]byte{0, 0, 1}, maxTail/3)...), 0o600)
+	if recs, err := open(t, dir, key).Records("log"); len(recs) != 5 || err != nil {
+		t.Errorf("a long record cut off: %d records, %v", len(recs), err)
+	}
+	// Every place a crash can cut the last record.
+	for size := starts[4]; size < len(whole); size++ {
+		_ = os.WriteFile(path, whole[:size], 0o600)
+		if recs, err := open(t, dir, key).Records("log"); len(recs) != 4 || err != nil {
+			t.Fatalf("cut at %d of %d: %d records, %v", size, len(whole), len(recs), err)
 		}
 	}
 }

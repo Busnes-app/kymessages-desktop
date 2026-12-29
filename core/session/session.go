@@ -251,11 +251,18 @@ func (a *App) keep(s *saved) (store.KV, error) {
 				return nil, err
 			}
 			if old != nil {
-				a.retireSaved(old)
+				var device string
+				device, err = a.savedDevice(old)
+				a.mu.Lock()
+				a.addRetirement(retirement{old.Origin, old.Account.ID, device})
+				a.mu.Unlock()
 				replaced = a.accountDir(old.Origin, old.Account.ID)
 			}
 		}
-		if err = a.save(s); err != nil {
+		if err == nil {
+			err = a.save(s)
+		}
+		if err != nil {
 			// The old account is still the saved one, and its device is still in use.
 			a.mu.Lock()
 			a.retire = before
@@ -374,22 +381,25 @@ func (a *App) SignOut() error {
 }
 
 // erase removes what is kept of l, which has ended. Unless its device was removed from the account,
-// that is noted first, outside of what is erased, for the account's next verified device here.
+// that is noted first, outside of what is erased, for the account's next verified device here. If that
+// cannot be saved, nothing is removed (see forget).
 func (a *App) erase(l *account, removed bool) error {
 	if l.demo {
 		return l.kv.Clear()
 	}
 	a.keyring.Lock()
 	defer a.keyring.Unlock()
+	device := ""
 	if !removed {
-		a.mu.Lock()
-		a.addRetirement(retirement{l.Origin, l.Account.ID, l.crypto.DeviceID()})
-		a.mu.Unlock()
+		device = l.crypto.DeviceID()
 	}
 	if !l.memory {
-		return errors.Join(a.save(nil), l.kv.Clear(), os.RemoveAll(a.accountDir(l.Origin, l.Account.ID)))
+		return a.forget(l.saved, device)
 	}
 	if !removed {
+		a.mu.Lock()
+		a.addRetirement(retirement{l.Origin, l.Account.ID, device})
+		a.mu.Unlock()
 		if s, err := a.load(); err == nil { // the Secret Service may be back
 			_ = a.save(s)
 		}
@@ -401,7 +411,6 @@ func (a *App) erase(l *account, removed bool) error {
 func (a *App) forgetExpired() error {
 	a.mu.Lock()
 	s := a.expired
-	a.expired = nil
 	a.mu.Unlock()
 	if s == nil {
 		return ErrSignedOut
@@ -409,8 +418,11 @@ func (a *App) forgetExpired() error {
 	defer a.emitState()
 	a.keyring.Lock()
 	defer a.keyring.Unlock()
-	a.retireSaved(s)
-	return errors.Join(a.save(nil), os.RemoveAll(a.accountDir(s.Origin, s.Account.ID)))
+	device, err := a.savedDevice(s)
+	if err != nil {
+		return err
+	}
+	return a.forget(*s, device)
 }
 
 // Quit stops the account and keeps its data.
@@ -455,36 +467,38 @@ func (a *App) endIfRejected(l *account) (ended bool) {
 	if verdict != api.SessionEnded && verdict != api.SessionRevoked {
 		return false
 	}
-	go func() { // close waits for the loop this runs in
-		a.flow.Lock()
-		defer a.flow.Unlock()
-		if now, err := a.account(); err != nil || now != l {
-			return
-		}
-		a.close()
-		if verdict == api.SessionRevoked {
-			if err := a.erase(l, false); err != nil {
-				a.emit("error", Describe(err).Message)
-			}
-			a.emit("ended", "This device was signed out from another device, so its messages were removed.")
-		} else {
-			s := l.saved
-			s.Token = ""
-			if !l.memory {
-				a.keyring.Lock()
-				err := a.save(&s)
-				a.keyring.Unlock()
-				if err == nil {
-					a.mu.Lock()
-					a.expired = &s
-					a.mu.Unlock()
-				}
-			}
-			a.emit("ended", "Your session ended. Sign in again to continue.")
-		}
-		a.emitState()
-	}()
+	go a.end(l, verdict) // close waits for the loop this runs in
 	return true
+}
+
+// end ends l, whose session the server ended or revoked.
+func (a *App) end(l *account, verdict api.Session) {
+	a.flow.Lock()
+	defer a.flow.Unlock()
+	if now, err := a.account(); err != nil || now != l {
+		return
+	}
+	a.close()
+	defer a.emitState()
+	if verdict == api.SessionRevoked {
+		if err := a.erase(l, false); err != nil {
+			a.emit("ended", "This device was signed out from another device. "+Describe(err).Message)
+		} else {
+			a.emit("ended", "This device was signed out from another device, so its messages were removed.")
+		}
+		return
+	}
+	s := l.saved
+	s.Token = ""
+	if !l.memory {
+		a.keyring.Lock()
+		_ = a.save(&s) // if this fails, the next start finds the session ended once more
+		a.keyring.Unlock()
+		a.mu.Lock()
+		a.expired = &s
+		a.mu.Unlock()
+	}
+	a.emit("ended", "Your session ended. Sign in again to continue.")
 }
 
 const pollEvery = 60 * time.Second

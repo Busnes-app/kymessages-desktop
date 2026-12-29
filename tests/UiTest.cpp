@@ -178,6 +178,28 @@ private slots:
         QCOMPARE(ui.find(QStringLiteral("operatorLine"))->property("text").toString(), QStringLiteral(KY_BRAND_OPERATOR_LINE));
     }
 
+    // An account that ended and still has its messages here can be removed, and a failure is shown.
+    void removingAnAccountThatEnded_data() { sizes(); }
+    void removingAnAccountThatEnded()
+    {
+        QFETCH(QSize, size);
+        Ui ui(size);
+        QObject* page = ui.wait(QStringLiteral("signInPage"));
+        QVERIFY(page && page->setProperty("step", QStringLiteral("server")));
+        QVERIFY(ui.wait(QStringLiteral("server")) && !ui.find(QStringLiteral("forget")));
+        page->setProperty("ended", true);
+        QVERIFY(ui.wait(QStringLiteral("forget")));
+        QCOMPARE(misfits(ui), QStringList());
+        QVERIFY(ui.click(QStringLiteral("forget")));
+        QVERIFY(ui.wait(QStringLiteral("confirmForget")));
+        QCOMPARE(misfits(ui), QStringList());
+        QVERIFY(ui.click(QStringLiteral("confirmForget")));
+        QVERIFY(ui.wait(QStringLiteral("signInError"))); // the core has no such account here
+        QTRY_VERIFY(!page->property("busy").toBool());
+        QVERIFY(ui.find(QStringLiteral("forget")) && !ui.find(QStringLiteral("confirmForget")));
+        QCOMPARE(misfits(ui), QStringList());
+    }
+
     void everyPageFits_data() { sizes(); }
     void everyPageFits()
     {

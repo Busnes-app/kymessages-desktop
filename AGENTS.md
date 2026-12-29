@@ -61,7 +61,12 @@ Everything runs in `org.kde.Sdk` 6.11 with its Go and Rust extensions; the host 
 - **A sign-out that could not remove its device leaves a note.** The keyring keeps the server, user ID and
   device ID, and nothing else of the account, until a verified device of that account has finished the removal
   (`retirement` in `core/session/keyring.go`). Every way to erase an account notes its
-  device first, and only then removes its files.
+  device first, and only then removes its files. While the keyring refuses the note, files and key stay, and
+  the account is `expired` until a `signOut` succeeds. Erase through `forget`; add a new way out to
+  `TestFilesStayUntilTheNoteIsSaved`.
+- **A pairing code goes only to its own server.** `api.Pair` refuses a client for another origin or pin.
+- **A journal drops only a cut-off last record.** Anything else that does not fit is `store.ErrDamaged`,
+  and the file stays as it is.
 - **A secret on screen ends with its place.** Passwords, codes and recovery keys are cleared when they
   are sent, cancelled, left, or their window is hidden, and copied with `Core.copy(text, true)`. Add
   each new one to `ui.secretsEndWithTheirPlace`.

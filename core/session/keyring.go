@@ -3,6 +3,8 @@ package session
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"slices"
 	"sync"
 
@@ -147,17 +149,44 @@ func (a *App) addRetirement(r retirement) {
 	}
 }
 
-// retireSaved notes the device of an account that is about to lose its files without a sign-out.
-func (a *App) retireSaved(s *saved) {
+// savedDevice reads the device of an account that is about to lose its files without a sign-out. It
+// is "" when the files are damaged, as nothing can read them later either. After an error they stay.
+func (a *App) savedDevice(s *saved) (string, error) {
+	if len(s.Key) != store.KeySize {
+		return "", nil
+	}
 	kv, err := store.Open(a.accountDir(s.Origin, s.Account.ID), s.Key)
 	if err != nil {
-		return
+		return "", err
 	}
-	if st, err := (&store.Crypto{KV: kv}).Load(); err == nil {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.addRetirement(retirement{s.Origin, s.Account.ID, st.DeviceID})
+	st, err := (&store.Crypto{KV: kv}).Load()
+	if errors.Is(err, store.ErrDamaged) {
+		return "", nil
+	} else if err != nil {
+		return "", err
 	}
+	return st.DeviceID, nil
+}
+
+// forget takes s out of the keyring, noting device (unless "") in the same write, and only then
+// removes the account's files. If the keyring refuses, everything stays, and s is an expired account
+// that SignOut forgets. a.keyring is held.
+func (a *App) forget(s saved, device string) error {
+	a.mu.Lock()
+	before := slices.Clone(a.retire)
+	a.addRetirement(retirement{s.Origin, s.Account.ID, device})
+	a.mu.Unlock()
+	err := a.save(nil)
+	a.mu.Lock()
+	if a.expired = nil; err != nil {
+		s.Token = ""
+		a.retire, a.expired = before, &s
+	}
+	a.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("this account's messages are still on this device, because the desktop's password store could not be changed. Try again: %w", err)
+	}
+	return os.RemoveAll(a.accountDir(s.Origin, s.Account.ID))
 }
 
 // finishRetirements removes the devices of l's account whose own sign-out could not. A device that
