@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 env:
   # The server the copied code is compared with.
-  SERVER: dba9627e9fd6881295014bb84f68a49ac04e4b8d
+  SERVER: 936795b4de245bd440e118ef716ebd18e221c099
 jobs:
   core:
     name: Core
