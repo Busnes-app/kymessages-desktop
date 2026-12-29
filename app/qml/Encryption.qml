@@ -7,8 +7,8 @@ Column {
     id: root
     spacing: 12
     property var status: ({ state: "", changes: [], fingerprint: "", device_id: "", problem: "", reregistered: false })
-    // "", "key", "join", "joined", "offer", "saved" (the new recovery key is on screen) or "left"
-    // (it was, and is gone). Each secret lives no longer than its mode.
+    // "", "key", "join", "joined", "offer", "saved" (the new recovery key is on screen), "left"
+    // (it was, and is gone), "first" (the question before setting up) or "notFirst". Each secret lives no longer than its mode.
     property string mode
     property string error
     property string notice
@@ -19,7 +19,16 @@ Column {
     readonly property bool demo: !!Core.state.demo
     signal reset
 
-    function load() { Core.call("cryptoStatus", {}, (found, failure) => { if (found) status = found }) }
+    property int asked: 0
+    property int polls: 0 // left, for the device just approved
+    // An earlier answer says nothing while a new check runs, and a failed check is an answer of its own.
+    function load() {
+        const n = ++asked
+        status = Object.assign({}, status, { state: "", problem: "" })
+        Core.call("cryptoStatus", {}, (found, failure) => {
+            if (n === asked) status = found ?? Object.assign({}, status, { state: "unchecked", problem: failure.message })
+        })
+    }
     function run(method, args, done) {
         error = ""
         notice = ""
@@ -49,7 +58,9 @@ Column {
     readonly property bool shown: visible && Window.visibility !== Window.Hidden
     onShownChanged: {
         if (shown) return
+        polls = 0
         if (mode === "saved") { mode = "left"; notice = "" }
+        else if (mode === "first" || mode === "notFirst") mode = ""
         else if (mode === "key" || mode === "join" || mode === "offer") stop()
     }
     Component.onCompleted: load()
@@ -70,6 +81,17 @@ Column {
         }
     }
 
+    // An approved device still has to finish by itself.
+    Timer {
+        interval: 3000
+        repeat: true
+        running: root.polls > 0 && !root.busy
+        onTriggered: {
+            root.polls--
+            Core.call("pollApproved", {}, end => { if (end?.verified && root.polls > 0) { root.polls = 0; root.notice = i18n("Your other device is verified.") } })
+        }
+    }
+
     Row {
         width: parent.width
         spacing: 10
@@ -85,8 +107,10 @@ Column {
             text: root.demo ? i18n("This demo device is verified. Its keys are thrown away when the demo ends.")
                 : root.status.state === "verified" ? i18n("This device is verified.")
                 : root.status.state === "none" ? i18n("Encryption is not set up for this account yet.")
+                : root.status.state === "moved" && root.status.problem ? i18n("This device's encryption identity could not be found on the server.")
                 : root.status.state === "moved" ? i18n("Your encryption identity changed on another device. Verify this device again.")
-                : root.status.state === "unverified" ? i18n("This device is not verified yet, so it cannot read or send messages.") : i18n("Checking…")
+                : root.status.state === "unverified" ? i18n("This device is not verified yet, so it cannot read or send messages.") 
+                : root.status.state === "unchecked" ? i18n("Whether this device is verified could not be checked.") : i18n("Checking…")
         }
     }
     Txt {
@@ -100,6 +124,7 @@ Column {
     }
     Notice { objectName: "cryptoError"; width: parent.width; visible: root.error !== ""; tone: "danger"; text: root.error }
     Notice { objectName: "cryptoProblem"; width: parent.width; visible: !!root.status.problem; tone: "danger"; text: root.status.problem ?? "" }
+    Btn { objectName: "checkAgain"; visible: root.mode === "" && (root.status.state === "unchecked" || !!root.status.problem); width: parent.width; kind: "plain"; text: i18n("Check again"); onClicked: root.load() }
     Notice { objectName: "cryptoNotice"; width: parent.width; visible: root.notice !== ""; icon: "check"; text: root.notice }
     Notice {
         width: parent.width
@@ -164,7 +189,23 @@ Column {
     }
 
     // --- Setting up ---
-    Btn { objectName: "setUp"; visible: root.mode === "" && root.status.state === "none"; width: parent.width; text: root.busy ? i18n("Setting up…") : i18n("Set up encryption"); busy: root.busy; onClicked: root.setUp(false) }
+    Btn { objectName: "setUp"; visible: root.mode === "" && root.status.state === "none"; width: parent.width; text: root.busy ? i18n("Setting up…") : i18n("Set up encryption"); busy: root.busy; onClicked: { root.error = root.notice = ""; root.mode = "first" } }
+    // Asked at each attempt: a server that shows no identity must not make a second one appear.
+    Column {
+        visible: root.mode === "first"
+        width: parent.width
+        spacing: 12
+        Txt { width: parent.width; color: Theme.inkStrong; text: i18n("Do you use Chat for the first time with this account?") }
+        Btn { objectName: "firstYes"; width: parent.width; text: root.busy ? i18n("Setting up…") : i18n("Yes, set up encryption"); busy: root.busy; onClicked: root.setUp(false) }
+        Btn { objectName: "firstNo"; width: parent.width; kind: "plain"; text: i18n("No, I used it before"); enabled: !root.busy; onClicked: root.mode = "notFirst" }
+    }
+    Column {
+        visible: root.mode === "notFirst"
+        width: parent.width
+        spacing: 12
+        Notice { objectName: "notFirst"; width: parent.width; tone: "warning"; text: i18n("Then this account should already have an encryption identity, but the server does not show one. Nothing was changed. Ask whoever runs the server, and check again later.") }
+        Btn { objectName: "notFirstCheck"; width: parent.width; text: i18n("Check again"); onClicked: { root.mode = ""; root.load() } }
+    }
 
     // --- Verifying this device ---
     Column {
@@ -239,7 +280,7 @@ Column {
         spacing: 12
         Txt { width: parent.width; text: root.mode === "offer" ? i18n("Approve only if your other device shows exactly this code:") : i18n("Check that your other device shows exactly this code, and approve there:") }
         Txt { objectName: "sasCode"; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: root.code; px: 28; font.family: Theme.mono; font.weight: Font.Medium; color: Theme.inkStrong }
-        Btn { objectName: "approve"; visible: root.mode === "offer"; width: parent.width; text: i18n("Codes match: approve"); busy: root.busy; onClicked: root.run("approve", { code: root.code }, () => { root.mode = root.code = ""; root.notice = i18n("Approved. Your other device is finishing.") }) }
+        Btn { objectName: "approve"; visible: root.mode === "offer"; width: parent.width; text: i18n("Codes match: approve"); busy: root.busy; onClicked: root.run("approve", { code: root.code }, () => { root.mode = root.code = ""; root.notice = i18n("Approved. Your other device is finishing."); root.polls = 40 }) }
         Txt { visible: root.mode === "joined"; width: parent.width; text: i18n("Waiting for approval…"); color: Theme.muted }
     }
     Btn { visible: root.mode === "key" || root.mode === "join" || root.mode === "joined" || root.mode === "offer"; width: parent.width; kind: "plain"; text: i18n("Cancel"); objectName: "cancelCrypto"; onClicked: root.stop() }

@@ -23,6 +23,8 @@ Item {
     property string litId
     property var replyTo: null
     property var editing: null
+    property var conflict: null // the message being edited reads something else by now (a "changed" failure)
+    onEditingChanged: conflict = null
     property var files: [] // paths to send
     property bool sending: false
     property var drafts: ({})
@@ -105,6 +107,7 @@ Item {
             sending = false
             if (failure) {
                 if (failure.code === "verify") root.verifyDevice()
+                if (failure.code === "changed" && editing) { conflict = failure; return load() }
                 return root.failed(failure.message)
             }
             if (id !== root.room.id) { delete drafts[id]; return }
@@ -113,7 +116,7 @@ Item {
             list.toNewest()
         }
         sending = true
-        if (editing) Core.call("edit", { room: id, message: editing.id, text: body }, done)
+        if (editing) Core.call("edit", { room: id, message: editing.id, text: body, edited: conflict?.edited ?? (conflict ? 0 : editing.edited ?? 0) }, done)
         else Core.call("send", { room: id, text: body, reply_to: replyTo?.id ?? threadId, files: files }, done)
     }
     function reset() {
@@ -285,6 +288,15 @@ Item {
                 onActed: root.verifyDevice()
             }
             Txt { width: parent.width; visible: root.verified && root.room.closed_at > 0; horizontalAlignment: Text.AlignHCenter; padding: 10; text: i18n("This chat is closed.") }
+            Notice {
+                objectName: "editConflict"
+                width: parent.width
+                visible: root.conflict !== null
+                tone: "warning"
+                text: root.conflict === null ? "" : root.conflict.now === undefined
+                    ? root.conflict.message + "\n" + i18n("Save again to replace it with your text, or cancel.")
+                    : i18n("This message was changed in the meantime. It now reads:") + "\n" + root.conflict.now + "\n" + i18n("Save again to replace it with your text, or cancel.")
+            }
             Row {
                 visible: root.replyTo !== null || root.editing !== null
                 width: parent.width
