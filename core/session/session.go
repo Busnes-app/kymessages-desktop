@@ -382,16 +382,17 @@ func (a *App) SignOut() error {
 	if err != nil {
 		return a.forgetExpired()
 	}
-	removed, told := true, false
+	removed := true
 	if !l.demo {
 		// Signing out must work offline too. What it cannot finish is noted.
 		removed = l.crypto.DeleteDevice() == nil
-		told = l.client.SignOut() == nil
+		_ = l.client.SignOut()
 	}
 	a.close()
 	defer a.emitState()
 	err = a.erase(l, removed)
-	if err != nil && told && !l.memory {
+	if err != nil && !l.memory {
+		// The keyring still has the session, which may have ended.
 		_ = os.WriteFile(a.signedOut(&l.saved), nil, 0o600)
 	}
 	return err
