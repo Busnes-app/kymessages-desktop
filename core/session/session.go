@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -228,31 +229,46 @@ func (a *App) adopt(client *api.Client, in api.SignedIn) error {
 }
 
 // keep saves s with the key to its files, and opens them. Without a Secret Service there are none.
+// Another account's files go only after one write has put s and the note of their device in the
+// keyring. Until then that account stays as it was, so the app may end anywhere in between.
 func (a *App) keep(s *saved) (store.KV, error) {
 	a.keyring.Lock()
 	defer a.keyring.Unlock()
 	old, err := a.load()
+	replaced := ""
 	if err == nil {
+		a.mu.Lock()
+		before := slices.Clone(a.retire)
+		a.mu.Unlock()
 		if old != nil && old.sameAccount(s.Origin, s.Account.ID) && len(old.Key) == store.KeySize {
 			s.Key = old.Key
 		} else {
-			if old != nil {
-				a.retireSaved(old)
-				err = os.RemoveAll(a.accountDir(old.Origin, old.Account.ID))
-			}
 			// A folder left without its key can never be read again.
-			err = errors.Join(err, os.RemoveAll(a.accountDir(s.Origin, s.Account.ID)))
-			if err != nil {
+			if err = os.RemoveAll(a.accountDir(s.Origin, s.Account.ID)); err != nil {
 				return nil, err
 			}
 			if s.Key, err = store.NewKey(); err != nil {
 				return nil, err
 			}
+			if old != nil {
+				a.retireSaved(old)
+				replaced = a.accountDir(old.Origin, old.Account.ID)
+			}
 		}
-		err = a.save(s)
+		if err = a.save(s); err != nil {
+			// The old account is still the saved one, and its device is still in use.
+			a.mu.Lock()
+			a.retire = before
+			a.mu.Unlock()
+		}
 	}
 	if err != nil {
 		return nil, nil
+	}
+	if replaced != "" {
+		if err := os.RemoveAll(replaced); err != nil {
+			return nil, err
+		}
 	}
 	return store.Open(a.accountDir(s.Origin, s.Account.ID), s.Key)
 }

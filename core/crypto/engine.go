@@ -606,13 +606,12 @@ func (e *Engine) stillVerified(st *State) error {
 	return err
 }
 
-// verifiedLook is judge for work that only a verified device may do, on users the user is looking
-// at: it takes first sights of them on, and stores what it learnt.
+// verifiedLook is judge for work that only a verified device may do. It stores what it learnt of
+// keys pinned before, and leaves first sights in the verdict: looking at somebody does not pin them.
 func (e *Engine) verifiedLook(st *State, users []string) (*verdict, error) {
 	v, err := e.judge(st, users)
 	if err == nil {
 		v.commit(&st.Trust)
-		err = e.pinSights(st, v, users)
 	}
 	var refused *IdentityError
 	switch {
