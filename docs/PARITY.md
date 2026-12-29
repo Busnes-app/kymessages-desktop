@@ -19,7 +19,7 @@ spec of KyMessages-Native at `936795b4`. Update this with every change to a row.
 | Image previews in the chat | missing | Files are saved, not shown |
 | Drafts per chat | partial | Kept while the app runs and the account is signed in |
 | Encryption set-up, recovery key | done | Published once the user confirms that the key is saved |
-| Sign out, also offline | done | An unfinished removal is kept in the password store and finished by the next verified device here |
+| Sign out, also offline | done | An unfinished removal is kept in the password store and finished by the next verified device here. If the store refuses, nothing is removed and it can be tried again |
 | Verify a device | done | Shows a QR code; the code is pasted to join. Camera scanning is missing. |
 | Safety numbers, contact key changes | done | |
 | Search on the device | done | |
