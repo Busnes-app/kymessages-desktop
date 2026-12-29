@@ -20,40 +20,6 @@ class UiTest : public QObject
 
     static QVariantMap row(const QString& id, int n = 0) { return {{QStringLiteral("id"), id}, {QStringLiteral("n"), n}}; }
 
-    // Finds what does not fit or is too small for a finger, among what can be seen.
-    static QStringList misfits(const Ui& ui)
-    {
-        QStringList found;
-        const QSize size = ui.window->size();
-        for (const QQuickItem* item : ui.items()) {
-            const QRectF at = item->mapRectToScene({0, 0, item->width(), item->height()});
-            if (at.bottom() <= 0 || at.top() >= size.height())
-                continue; // scrolled away
-            const QString what = QStringLiteral("%1 \"%2\" %3x%4 at %5,%6").arg(QString::fromLatin1(item->metaObject()->className()),
-                item->objectName() + item->property("text").toString().left(40)).arg(at.width()).arg(at.height()).arg(at.x()).arg(at.y());
-            if (at.width() > 0 && at.height() > 0 && (at.left() < -3 || at.right() > size.width() + 3))
-                found << QStringLiteral("outside: ") + what;
-            if (item->property("gesture").isValid())
-                continue;
-            if (item->metaObject()->indexOfSignal("clicked()") >= 0 && item->inherits("QQuickItem") && item->property("label").isValid()
-                && (at.width() < 43.5 || at.height() < 43.5))
-                found << QStringLiteral("small: ") + what;
-            // Words are cut only where the text says so with an ellipsis.
-            if (item->property("contentWidth").isValid() && item->property("elide").toInt() == Qt::ElideNone
-                && item->property("contentWidth").toReal() > item->width() + 1.5)
-                found << QStringLiteral("cut: ") + what;
-        }
-        return found;
-    }
-    static void sizes()
-    {
-        QTest::addColumn<QSize>("size");
-        QTest::newRow("phone") << QSize(360, 720);
-        QTest::newRow("landscape") << QSize(720, 360);
-        QTest::newRow("tablet") << QSize(700, 900);
-        QTest::newRow("desktop") << QSize(1280, 800);
-    }
-
     // Where a word is held, seen or not: the texts, values and rows of everything in the window.
     static QStringList holding(const Ui& ui, const QString& word)
     {
