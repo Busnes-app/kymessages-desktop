@@ -458,6 +458,9 @@ func (a *App) cryptoCall(l *account, method string, in args) (any, error) {
 			return nil, err
 		}
 		again, err := e.Reregistered()
+		if s.Problem != "" {
+			s.Problem = sentence(s.Problem)
+		}
 		return map[string]any{"state": s.State, "device_id": s.DeviceID, "fingerprint": s.Fingerprint, "changes": append([]crypto.PendingChange{}, s.Pending...), "problem": s.Problem, "reregistered": again}, err
 	case "dismissReregistered":
 		return changed(nil, e.DismissReregistered())

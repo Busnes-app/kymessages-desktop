@@ -193,8 +193,8 @@ func TestServerCannotDenyAnIdentityThisDeviceHolds(t *testing.T) {
 	alice, _ := verified(t, k, "alice")
 	var m *crypto.OwnMaster
 	k.Lock(func() { m = k.Masters["alice"]; delete(k.Masters, "alice") })
-	if s, err := alice.Status(); err != nil || s.State != crypto.Moved {
-		t.Errorf("state %q, %v", s.State, err)
+	if s, err := alice.Status(); err != nil || s.State != crypto.Moved || s.Problem == "" {
+		t.Errorf("state %+v, %v", s, err)
 	}
 	if _, err := alice.Setup(false); err == nil {
 		t.Error("the identity was replaced without a reset")
