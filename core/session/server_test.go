@@ -138,7 +138,7 @@ func TestServerChat(t *testing.T) {
 	if file.ReplyTo != got.ID || len(file.Files) != 1 {
 		t.Fatalf("file message %+v", file)
 	}
-	bob.call("edit", m{"room": room, "message": file.ID, "text": "a file, edited"}, nil)
+	bob.call("edit", m{"room": room, "message": file.ID, "text": "a file, edited", "edited": file.Edited}, nil)
 	if e := alice.shows(room, "a file, edited"); len(e.Files) != 1 || e.Edited == 0 {
 		t.Errorf("edited %+v", e)
 	}

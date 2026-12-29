@@ -99,9 +99,9 @@ func TestSendEditReplyDelete(t *testing.T) {
 	if reply.ReplyTo != one.ID || !reply.Vouched {
 		t.Errorf("reply %+v", reply)
 	}
-	_, err = alice.Edit(room, one.ID, "one, edited")
+	_, err = alice.Edit(room, one.ID, "one, edited", 0)
 	ok(t, err)
-	if _, err := bob.Edit(room, one.ID, "mine"); err == nil {
+	if _, err := bob.Edit(room, one.ID, "mine", one.Edited); err == nil {
 		t.Error("edited someone else's message")
 	}
 	ok(t, bob.Sync(room))
@@ -170,7 +170,7 @@ func TestPagingAndCatchUp(t *testing.T) {
 		t.Errorf("%d messages, more %v", len(p.Messages), p.More)
 	}
 	// An edit far back is found within a few syncs, at a fixed cost each.
-	_, err := alice.Edit(room, p.Messages[0].ID, "changed")
+	_, err := alice.Edit(room, p.Messages[0].ID, "changed", 0)
 	ok(t, err)
 	for range 3 {
 		ok(t, bob.Sync(room))
@@ -195,7 +195,7 @@ func TestFilesSurviveEditsAndRefuseSwaps(t *testing.T) {
 			}
 		}
 	})
-	_, err = alice.Edit(room, m.ID, "look here")
+	_, err = alice.Edit(room, m.ID, "look here", 0)
 	ok(t, err)
 	ok(t, bob.Sync(room))
 	expect(t, bob, room, "look here", "other")
