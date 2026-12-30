@@ -163,6 +163,7 @@ func (e *Engine) load() (*State, error) {
 		return nil, err
 	}
 	st.init()
+	delete(st.Trust.Pending, e.userID) // see decide; from before that rule
 	return st, nil
 }
 
@@ -533,6 +534,9 @@ func (e *Engine) decide(st *State, v *verdict) (err error) {
 	if v.evaluation, err = evaluate(v.tenant, v.users, v.batches, &st.Trust); err != nil {
 		return err
 	}
+	// This device's own identity is st.Identity, which ownMaster checks; a server answer naming
+	// another key for it fails this look-up only, and is never kept as a change to accept.
+	delete(v.staged.Pending, e.userID)
 	v.trusted = slices.Contains(v.targets, e.device)
 	pinned := func(user string) bool {
 		if strings.HasPrefix(user, "bot_") {
