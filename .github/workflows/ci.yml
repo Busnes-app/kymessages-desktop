@@ -8,6 +8,9 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+env:
+  # The server the copied code is compared with.
+  SERVER: 936795b4de245bd440e118ef716ebd18e221c099
 jobs:
   core:
     name: Core
@@ -17,5 +20,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Busnes-app/KyMessages-Native
+          ref: ${{ env.SERVER }}
+          path: build/server
+          persist-credentials: false
+      - run: scripts/check-drift.sh build/server HEAD
       - run: .github/install-sdk.sh
       - run: scripts/test-core.sh
