@@ -454,3 +454,62 @@ func TestNothingIsUploadedInVain(t *testing.T) {
 		t.Errorf("%d uploads, %v", uploads(), err)
 	}
 }
+
+// racing answers two Room calls at once, the second with carol in alice's place.
+type racing struct {
+	chat.Server
+	mu      sync.Mutex
+	n       int
+	arrived *sync.WaitGroup
+}
+
+func (s *racing) Room(id string) (api.Room, []string, error) {
+	r, m, err := s.Server.Room(id)
+	s.mu.Lock()
+	second, arrived := s.n%2 == 1, s.arrived
+	s.n++
+	s.mu.Unlock()
+	if second {
+		m = []string{"bob", "carol"}
+	}
+	arrived.Done()
+	arrived.Wait()
+	return r, m, err
+}
+
+// Two sends that start before a direct message is pinned cannot pin two different people.
+func TestDirectMessagePinIsTakenOnce(t *testing.T) {
+	w := newWorld(t)
+	alice := w.open("alice", store.NewMemory())
+	w.open("carol", store.NewMemory())
+	r, err := alice.OpenDM("bob")
+	ok(t, err)
+	c, err := crypto.Open("bob", w.keys.As("bob"), &store.Crypto{KV: store.NewMemory()})
+	ok(t, err)
+	ok(t, c.PublishKeys())
+	_, err = c.Setup(false)
+	ok(t, err)
+	for i := range 200 {
+		s := &racing{Server: w.chat.As("bob"), arrived: &sync.WaitGroup{}}
+		bob, err := chat.Open(s, c, store.NewMemory(), func(string) {}) // a cache with nothing pinned
+		ok(t, err)
+		ok(t, bob.SyncRooms())
+		s.arrived.Add(2)
+		var sent sync.WaitGroup
+		var mu sync.Mutex
+		went := 0
+		for range 2 {
+			sent.Go(func() {
+				if _, err := bob.Send(r.ID, "hi", "", nil); err == nil {
+					mu.Lock()
+					went++
+					mu.Unlock()
+				}
+			})
+		}
+		sent.Wait()
+		if went != 1 {
+			t.Fatalf("round %d: %d sends went; pinned %q", i, went, bob.Peer(r.ID))
+		}
+	}
+}
