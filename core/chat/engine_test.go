@@ -549,3 +549,26 @@ func TestAFailedSaveDoesNotSkipMessages(t *testing.T) {
 	ok(t, bob.Sync(r.ID))
 	expect(t, bob, r.ID, "one", "two", "three")
 }
+
+// A direct message someone else started is pinned to the person its vouched messages came from,
+// so the first reply cannot go to someone the server names instead.
+func TestAReceivedDirectMessageKeepsItsSender(t *testing.T) {
+	w := newWorld(t)
+	alice, bob, room := w.pair()
+	w.open("carol", store.NewMemory())
+	send(t, alice, room, "for bob")
+	ok(t, bob.Sync(room))
+	expect(t, bob, room, "for bob")
+	if p := bob.Peer(room); p != "alice" {
+		t.Errorf("pinned %q after reading alice's message", p)
+	}
+	w.chat.Lock(func() { w.chat.Rooms[room].Members = []string{"bob", "carol"} })
+	if _, err := bob.Send(room, "secret", "", nil); err == nil {
+		t.Error("replied to someone the server put in alice's place")
+	}
+	if p := bob.Peer(room); p != "alice" {
+		t.Errorf("pinned %q", p)
+	}
+	w.chat.Lock(func() { w.chat.Rooms[room].Members = []string{"alice", "bob"} })
+	send(t, bob, room, "for alice")
+}
