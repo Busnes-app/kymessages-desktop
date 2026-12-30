@@ -1,0 +1,46 @@
+app-id: com.kysecurity.chat
+runtime: org.kde.Platform
+runtime-version: "6.11"
+sdk: org.kde.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.golang
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: kymessages
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # The user's own server, over https.
+  - --share=network
+  # The session and the key to the encrypted local data.
+  - --talk-name=org.freedesktop.secrets
+  # No file access: attaching and saving go through the file portal, and notifications
+  # through the notification portal.
+
+modules:
+  - name: kymessages
+    buildsystem: cmake-ninja
+    builddir: true
+    build-options:
+      append-path: /usr/lib/sdk/golang/bin:/usr/lib/sdk/rust-stable/bin
+      env:
+        GOMODCACHE: /run/build/kymessages/.go-mod
+        GOFLAGS: -modcacherw # so that flatpak-builder can clean up
+        GOPROXY: "off"
+        GOSUMDB: "off" # go.sum and the pinned hashes check the sources
+        GOTOOLCHAIN: local
+        CARGO_HOME: /run/build/kymessages/.cargo-home
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DKY_OFFLINE=ON
+      - -DBUILD_TESTING=OFF # scripts/build.sh runs the tests
+      # krotri (hosted) or ky (self-hosted). build.sh changes this line for KY_BRAND=ky.
+      - -DKY_BRAND=krotri
+    sources:
+      - type: dir
+        path: ../..
+        skip: [.git, .claude, .flatpak-builder, build, repo, native/kymessages-crypto/target]
+      - go-sources.json
+      - cargo-sources.json
