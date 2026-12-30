@@ -229,6 +229,9 @@ func (e *Engine) write(room string, f func(msgs map[string]*Message) (index, mes
 	if err == nil {
 		was := e.idx.clone()
 		idx, changed = f(msgs)
+		if changed && e.pinFromHistory(room, msgs) {
+			idx = true
+		}
 		if changed {
 			err = e.put(roomName(room), msgs)
 		}
@@ -843,10 +846,15 @@ var errPeerChanged = errors.New("the people in this direct message changed, so n
 
 // pin sets a direct message's other member unless one is pinned already, in one step, so two
 // calls that both found the room unpinned cannot pin two different people.
+// It also refuses a peer that the room's vouched messages contradict.
 func (e *Engine) pin(room, peer string) error {
 	var was string
-	err := e.write("", func(map[string]*Message) (bool, bool) {
+	err := e.write(room, func(msgs map[string]*Message) (bool, bool) {
 		if was = e.idx.Peers[room]; was == "" {
+			if senders := provenOthers(msgs, e.me); len(senders) > 1 || len(senders) == 1 && senders[0] != peer {
+				was = senders[0]
+				return false, false
+			}
 			e.idx.Peers[room] = peer
 			return true, false
 		}
@@ -856,6 +864,30 @@ func (e *Engine) pin(room, peer string) error {
 		return errPeerChanged
 	}
 	return err
+}
+
+// pinFromHistory pins an unpinned direct message to the one other person its vouched messages
+// came from, so that a server cannot name someone else before the first reply. The caller holds mu.
+func (e *Engine) pinFromHistory(room string, msgs map[string]*Message) bool {
+	if room == "" || e.idx.Peers[room] != "" || !slices.ContainsFunc(e.idx.Rooms, func(k api.Room) bool { return k.ID == room && k.Kind == "dm" }) {
+		return false
+	}
+	if senders := provenOthers(msgs, e.me); len(senders) == 1 {
+		e.idx.Peers[room] = senders[0]
+		return true
+	}
+	return false
+}
+
+// provenOthers lists, sorted, everyone but me whom msgs prove sent something.
+func provenOthers(msgs map[string]*Message, me string) (senders []string) {
+	for _, m := range msgs {
+		if m.State == Read && m.proven() && m.SenderID != me && !slices.Contains(senders, m.SenderID) {
+			senders = append(senders, m.SenderID)
+		}
+	}
+	slices.Sort(senders)
+	return senders
 }
 
 func newRef() (string, error) {
