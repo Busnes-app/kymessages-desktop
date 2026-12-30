@@ -11,6 +11,8 @@ Item {
     property string step: hosted ? "start" : "server"
     property string error
     property string notice
+    // A new error scrolls up into view: on a short window the person may be further down the page.
+    onErrorChanged: if (error !== "") Qt.callLater(() => { flick.contentY = Math.max(0, Math.min(flick.contentY, page.y + errorNotice.y - 8)) })
     property bool busy: false
     property bool recovery: false
     property var server: ({})
@@ -129,7 +131,7 @@ Item {
                 bottomPadding: 10
             }
             Notice { width: parent.width; visible: root.notice !== ""; tone: "warning"; text: root.notice }
-            Notice { objectName: "signInError"; width: parent.width; visible: root.error !== ""; tone: "danger"; text: root.error }
+            Notice { id: errorNotice; objectName: "signInError"; width: parent.width; visible: root.error !== ""; tone: "danger"; text: root.error }
 
             // --- The hosted build's first page ---
             Column {
