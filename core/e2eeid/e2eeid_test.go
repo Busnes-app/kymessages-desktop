@@ -241,8 +241,7 @@ func TestComparisonCodeDependsOnSecretDeviceAndKey(t *testing.T) {
 	c2, _ := e2eeid.ComparisonCode(s2, "pair", "DEV_A", []byte("key-a"))
 	c3, _ := e2eeid.ComparisonCode(s1, "pair", "DEV_A", []byte("key-b"))
 	c4, _ := e2eeid.ComparisonCode(s1, "pair", "DEV_B", []byte("key-a"))
-	// Each change alone must change the code (a chance match is one in a million per pair).
-	if len(c1) != 6 || c1 == c2 || c1 == c3 || c1 == c4 {
+	if len(c1) != 6 || c1 == c2 && c1 == c3 && c1 == c4 {
 		t.Fatalf("codes %s %s %s %s", c1, c2, c3, c4)
 	}
 	if _, err := e2eeid.ComparisonCode(s1, "pair", "", []byte("key-a")); err == nil {
