@@ -9,7 +9,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 env:
-  # The server the copied code is compared with.
+  # The server the tests run against and the copied code is compared with.
   SERVER: 936795b4de245bd440e118ef716ebd18e221c099
 jobs:
   core:
@@ -29,3 +29,7 @@ jobs:
       - run: scripts/check-drift.sh build/server HEAD
       - run: .github/install-sdk.sh
       - run: scripts/test-core.sh
+      - name: Test against the real server
+        run: scripts/sdk.sh scripts/test-server.sh build/server
+      - name: Test the Krotri build against it, over https
+        run: scripts/sdk.sh scripts/test-server.sh build/server --tls

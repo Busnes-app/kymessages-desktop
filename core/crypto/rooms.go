@@ -787,12 +787,12 @@ func (e *Engine) unlocked(f func() error) error {
 
 // DecryptFirst opens the envelope a message was first sent in, which must hold something
 // particular: what accept refuses claims no place in the replay journal. No version rule applies.
-func (e *Engine) DecryptFirst(messageID, roomID, senderID, body string, accept func(Inner) error) (Opened, error) {
+func (e *Engine) DecryptFirst(messageID, roomID, senderID, body string, accept func(Opened) error) (Opened, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	o, slot, err := e.open(messageID, roomID, senderID, body)
 	if err == nil {
-		err = accept(o.Inner)
+		err = accept(o)
 	}
 	if err != nil {
 		return Opened{}, err
