@@ -819,12 +819,31 @@ func (e *Engine) members(room string) ([]string, error) {
 		now = others[0]
 	}
 	if r.Kind != "dm" || len(others) > 1 || (pinned && now != peer) {
-		return nil, errors.New("the people in this direct message changed, so nothing was sent")
+		return nil, errPeerChanged
 	}
-	if pinned {
-		return members, nil
+	if err := e.pin(room, now); err != nil {
+		return nil, err
 	}
-	return members, e.write("", func(map[string]*Message) (bool, bool) { e.idx.Peers[room] = now; return true, false })
+	return members, nil
+}
+
+var errPeerChanged = errors.New("the people in this direct message changed, so nothing was sent")
+
+// pin sets a direct message's other member unless one is pinned already, in one step, so two
+// calls that both found the room unpinned cannot pin two different people.
+func (e *Engine) pin(room, peer string) error {
+	var was string
+	err := e.write("", func(map[string]*Message) (bool, bool) {
+		if was = e.idx.Peers[room]; was == "" {
+			e.idx.Peers[room] = peer
+			return true, false
+		}
+		return false, false
+	})
+	if err == nil && was != "" && was != peer {
+		return errPeerChanged
+	}
+	return err
 }
 
 func newRef() (string, error) {
@@ -1096,10 +1115,14 @@ func (e *Engine) Fetch(room, id string, n int) (crypto.File, []byte, error) {
 }
 
 func (e *Engine) added(r api.Room, peer string) (api.Room, error) {
-	return r, e.write("", func(map[string]*Message) (bool, bool) {
-		if peer != "" {
-			e.idx.Peers[r.ID] = peer
+	if peer != "" {
+		if err := e.pin(r.ID, peer); errors.Is(err, errPeerChanged) {
+			return r, errors.New("the server opened a chat with someone else")
+		} else if err != nil {
+			return r, err
 		}
+	}
+	return r, e.write("", func(map[string]*Message) (bool, bool) {
 		if !slices.ContainsFunc(e.idx.Rooms, func(k api.Room) bool { return k.ID == r.ID }) {
 			e.idx.Rooms = append(e.idx.Rooms, r)
 		}
