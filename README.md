@@ -4,7 +4,7 @@ Desktop client for [KyMessages](https://github.com/Busnes-app/KyMessages-Native)
 
 ## Status
 
-This repository is an early placeholder. The desktop client implementation has not yet been published here.
+The Linux client is being added here in reviewed steps. There is no release to install yet.
 
 In the meantime, KyMessages is available via the web client bundled with the [KyMessages server (`KyMessages-Native`)](https://github.com/Busnes-app/KyMessages-Native).
 
