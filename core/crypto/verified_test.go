@@ -393,7 +393,7 @@ func TestAnOlderVersionIsNotShown(t *testing.T) {
 	ok(t, err)
 	again(bob)
 	// The first envelope, which holds the files, is exempt; it still belongs to one message.
-	yes := func(crypto.Inner) error { return nil }
+	yes := func(crypto.Opened) error { return nil }
 	if _, err := bob.DecryptFirst("m1", room, "alice", first, yes); err != nil {
 		t.Errorf("the first envelope: %v", err)
 	}
