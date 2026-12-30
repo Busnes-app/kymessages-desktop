@@ -1,0 +1,24 @@
+[package]
+name = "kymessages-crypto"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "C ABI over vodozemac (Olm and Megolm) for the KyMessages Linux client"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+# Exactly the version in KyMessages-Native/web/crypto and the Android JNI crate.
+vodozemac = "=0.11.2"
+serde_json = "1"
+zeroize = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+# Panics are caught at the ABI (catch_unwind), so unwinding must stay on.
+panic = "unwind"
+strip = "debuginfo"

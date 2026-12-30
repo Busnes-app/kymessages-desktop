@@ -15,4 +15,6 @@ check() { # check <server path> <our path>
 for f in b64.go b64_test.go call.go e2eeid.go e2eeid_test.go safety_test.go testdata/vectors.json; do
   check "internal/e2eeid/$f" "core/e2eeid/$f"
 done
+check agent-skill/tests/trust_scenarios.json core/crypto/testdata/trust_scenarios.json
+check agent-skill/tests/edit_versions.json core/crypto/testdata/edit_versions.json
 exit $fail

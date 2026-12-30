@@ -6,4 +6,4 @@ the web client run this same code. Only the import path in the `_test.go` files 
 the original package is internal to the server's module.
 
 A format change starts in KyMessages-Native. Copy it here, then run `scripts/check-drift.sh`,
-which compares these files with a checkout.
+which compares these files (and `trust_scenarios.json` and `edit_versions.json` in `core/crypto/testdata/`) with a checkout.
