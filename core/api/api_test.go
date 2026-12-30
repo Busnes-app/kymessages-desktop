@@ -88,7 +88,7 @@ func TestParsePairCode(t *testing.T) {
 		t.Errorf("link: %+v, %v", p, ok)
 	}
 	for _, bad := range []string{"", "{}", strings.Replace(qr, "ky_pair", "other", 1), strings.Replace(qr, `"action"`, `"extra":1,"action"`, 1),
-		strings.Replace(qr, "https:", "http:", 1), strings.Replace(qr, "0a0a", "0A0A", 1), qr + "{}", strings.Replace(qr, "1700000000", "-1", 1),
+		strings.Replace(qr, "https:", "http:", 1), strings.Replace(qr, "0a0a", "0A0A", 1), qr + "{}", qr + "}", qr + "]", strings.Replace(qr, "1700000000", "-1", 1),
 		link + "&secret=" + secret, link + "&x=1", link + "&pin=x", link + "&pin=", strings.Replace(link, "//pair", "//other", 1), link + "#f"} {
 		if _, ok := ParsePairCode(bad); ok {
 			t.Errorf("taken: %s", bad)
