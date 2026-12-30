@@ -246,4 +246,7 @@ func TestAnEditNamesTheVersionItWasMadeFrom(t *testing.T) {
 	if !errors.As(err, &changed) {
 		t.Fatalf("saved over an unseen copy: %v", err)
 	}
+	if _, err = three.Edit(r.ID, m.ID, "from four", changed.Edited); err != nil {
+		t.Errorf("the copy the user was told about could not be saved over: %v", err)
+	}
 }
