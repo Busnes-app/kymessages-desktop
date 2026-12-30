@@ -313,7 +313,8 @@ func TestFilesStayUntilTheNoteIsSaved(t *testing.T) {
 				vault, dir := &brittle{}, t.TempDir()
 				files := func() (names []string) {
 					_ = filepath.WalkDir(dir+"/accounts", func(path string, d os.DirEntry, err error) error {
-						if err == nil && !d.IsDir() {
+						// A write still in progress elsewhere has its own short-lived "tmp-" file.
+						if err == nil && !d.IsDir() && !strings.HasPrefix(d.Name(), "tmp-") {
 							names = append(names, path)
 						}
 						return nil
