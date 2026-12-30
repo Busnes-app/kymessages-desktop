@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=@KY_BRAND_NAME@
+GenericName=Encrypted Chat
+Comment=Chat with end-to-end encryption
+Exec=kymessages
+Icon=com.kysecurity.chat
+Categories=Network;InstantMessaging;Qt;KDE;
+Keywords=chat;message;encrypted;team;
+StartupNotify=true
+DBusActivatable=false
+X-KDE-FormFactor=desktop;tablet;handset;
+X-Purism-FormFactor=Workstation;Mobile;

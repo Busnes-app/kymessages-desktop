@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A template: packaging/brand/brand.cmake fills in the brand's names. -->
+<component type="desktop-application">
+  <id>com.kysecurity.chat</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>@KY_BRAND_NAME@</name>
+  <summary>End-to-end encrypted chat for desktops and phones</summary>
+
+  <developer id="com.kysecurity">
+    <name>@KY_BRAND_OPERATOR@</name>
+  </developer>
+
+  <description>
+    <p>
+      @KY_BRAND_NAME@ is a native chat app for Linux desktops and phones. Messages, replies and
+      files are encrypted on your device and can be read only by the people in the chat.
+    </p>
+    <ul>
+      <li>Channels, direct messages, replies, threads and reactions</li>
+      <li>Encrypted files</li>
+      <li>Device verification by code or recovery key, and safety numbers to compare with the people you chat with</li>
+      <li>Search that never leaves the device</li>
+      <li>Notifications that never show who wrote or what</li>
+    </ul>
+    <p>@KY_BRAND_ACCOUNTS@</p>
+  </description>
+
+  <launchable type="desktop-id">com.kysecurity.chat.desktop</launchable>
+  <url type="homepage">https://github.com/Busnes-app/kymessages-desktop</url>
+  <url type="bugtracker">https://github.com/Busnes-app/kymessages-desktop/issues</url>
+
+  <categories>
+    <category>Network</category>
+    <category>InstantMessaging</category>
+  </categories>
+
+  <!-- One package for desktops and phones: the window reflows down to 360px. -->
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+
+  <releases>
+    <release version="@KY_VERSION@" date="2026-12-22">
+      <description><p>First native version.</p></description>
+    </release>
+  </releases>
+</component>
