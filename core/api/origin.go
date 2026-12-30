@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -137,7 +138,7 @@ func ParsePairCode(text string) (PairCode, bool) {
 		}
 		d := json.NewDecoder(strings.NewReader(text))
 		d.DisallowUnknownFields()
-		if d.Decode(&j) != nil || d.More() || j.Action != "ky_pair" {
+		if d.Decode(&j) != nil || d.Decode(&struct{}{}) != io.EOF || j.Action != "ky_pair" {
 			return PairCode{}, false
 		}
 		host, p.Secret = j.AppURL, j.Secret
