@@ -679,7 +679,8 @@ func (e *Engine) merge(msgs map[string]*Message, updates []Message) (changed boo
 				}
 				kept := *old
 				if u.Edited != old.Edited {
-					kept.Looked = &u.Edited
+					looked := u.Edited // u is overwritten below
+					kept.Looked = &looked
 				}
 				if u.SenderID == old.SenderID && u.Edited >= old.Edited {
 					kept.Reactions = u.Reactions
@@ -724,14 +725,14 @@ func (e *Engine) open(room string, w api.Message) Message {
 	got, err := e.crypto.DecryptWhole(w.ID, room, w.SenderID, w.Body, func(got crypto.Opened) (err error) {
 		var original *crypto.Inner
 		var originalErr error
-		if accept, needed := needsOriginal(got.Inner); needed && w.OriginalBody != "" {
+		if accept, needed := needsOriginal(got); needed && w.OriginalBody != "" {
 			var o crypto.Opened
 			if o, originalErr = e.crypto.DecryptFirst(w.ID, room, w.SenderID, w.OriginalBody, accept); originalErr == nil {
 				original = &o.Inner
 			}
 		}
 		c, err = readFiles(got.Inner, w, original, originalErr)
-		if err == nil && errors.As(originalErr, &waiting) {
+		if err == nil && (errors.As(originalErr, &waiting) || errors.Is(originalErr, errUnproven)) { // read again when a key arrives
 			m.Wire = &w
 		}
 		return err
