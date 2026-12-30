@@ -39,6 +39,7 @@ const (
 	filesReplaced   = "This message's files were replaced or damaged, so they are not shown."
 	filesUnverified = "This message was edited by an older version, so its files cannot be verified."
 	filesPlain      = "This message has files from before file encryption. This app does not open them."
+	filesUnproven   = "This message's files cannot be verified yet, so they are not shown."
 	damagedMessage  = "This message is damaged."
 )
 
@@ -95,9 +96,13 @@ func parseProvenance(raw json.RawMessage) (p provenance, rowsKnown bool, err err
 	return p, false, errDamaged
 }
 
+// errUnproven refuses an original no more proven than the server's word under an edit that is.
+var errUnproven = crypto.Refuse(filesUnproven)
+
 // needsOriginal says whether an edit's files must be read from the envelope the server kept, and
-// what that envelope has to be.
-func needsOriginal(in crypto.Inner) (accept func(crypto.Inner) error, needed bool) {
+// what that envelope has to be. A proven edit takes files only from a proven original.
+func needsOriginal(got crypto.Opened) (accept func(crypto.Opened) error, needed bool) {
+	in := got.Inner
 	if in.Type != "edit" || len(in.Original) == 0 {
 		return nil, false
 	}
@@ -105,7 +110,10 @@ func needsOriginal(in crypto.Inner) (accept func(crypto.Inner) error, needed boo
 	if err != nil || p.Kind != "e5" || *p.Files == 0 {
 		return nil, false
 	}
-	return func(first crypto.Inner) error {
+	return func(first crypto.Opened) error {
+		if got.Proven() && !first.Proven() {
+			return errUnproven
+		}
 		var files []json.RawMessage
 		if first.Type == "edit" || first.Ref != p.Ref || json.Unmarshal(first.Files, &files) != nil || len(files) != *p.Files {
 			return crypto.Refuse(filesReplaced)
