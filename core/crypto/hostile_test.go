@@ -318,3 +318,73 @@ func TestAnOlderIdentityDoesNotReplaceANewerOne(t *testing.T) {
 	ok(t, err)
 	state(t, alice, crypto.Verified)
 }
+
+// twoFaced answers one key query with another master key for the user's own account.
+type twoFaced struct {
+	crypto.KeyServer
+	user  string
+	other *crypto.MasterKey
+}
+
+func (s *twoFaced) QueryKeys(users []string) (crypto.KeyBatch, error) {
+	b, err := s.KeyServer.QueryKeys(users)
+	if s.other != nil && err == nil {
+		if _, ok := b.MasterKeys[s.user]; ok {
+			b.MasterKeys[s.user], s.other = *s.other, nil
+		}
+	}
+	return b, err
+}
+
+// One answer naming another key for the user's own account must not lock this device out once the
+// server answers honestly again. Its own identity is checked against what it holds, not pinned.
+func TestOneLieAboutMyOwnKeyDoesNotLockMeOut(t *testing.T) {
+	elsewhere := memserver.NewKeys()
+	verified(t, elsewhere, "alice")
+	b, err := elsewhere.As("alice").QueryKeys([]string{"alice"})
+	ok(t, err)
+	other, found := b.MasterKeys["alice"]
+	if !found {
+		t.Fatal("no master key to lie with")
+	}
+
+	k := memserver.NewKeys()
+	server := &twoFaced{KeyServer: k.As("alice"), user: "alice"}
+	alice, err := crypto.Open("alice", server, &crypto.MemoryStore{})
+	ok(t, err)
+	ok(t, alice.PublishKeys())
+	_, err = alice.Setup(false)
+	ok(t, err)
+	server.other = &other
+	_, _ = alice.Status()
+	_, _ = alice.Encrypt(room, []string{"alice"}, text("while the server lies"))
+	if server.other != nil {
+		t.Fatal("the lie was never told")
+	}
+	if s, err := alice.Status(); err != nil || s.State != crypto.Verified || len(s.Pending) > 0 {
+		t.Errorf("state %q, pending %v, %v", s.State, s.Pending, err)
+	}
+	send(t, alice, "after the server is honest", "alice")
+}
+
+// A device that kept such a change before this rule recovers when it next opens.
+func TestAKeptChangeToMyOwnKeyIsDropped(t *testing.T) {
+	k := memserver.NewKeys()
+	store := &crypto.MemoryStore{}
+	alice, err := crypto.Open("alice", k.As("alice"), store)
+	ok(t, err)
+	ok(t, alice.PublishKeys())
+	_, err = alice.Setup(false)
+	ok(t, err)
+	alice.Close()
+	st, err := store.Load()
+	ok(t, err)
+	st.Trust.Pending["alice"] = crypto.PendingChange{UserID: "alice", Pinned: st.Trust.Pins["alice"], Candidate: strings.Repeat("0", 64)}
+	ok(t, store.Save(st))
+	alice, err = crypto.Open("alice", k.As("alice"), store)
+	ok(t, err)
+	if s, err := alice.Status(); err != nil || s.State != crypto.Verified {
+		t.Errorf("state %q, %v", s.State, err)
+	}
+	send(t, alice, "after reopening", "alice")
+}
