@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -128,6 +129,12 @@ type index struct {
 	MaxUpload int64            `json:"max_upload"`
 }
 
+func (x index) clone() index {
+	x.Rooms, x.Users = slices.Clone(x.Rooms), slices.Clone(x.Users)
+	x.Peers, x.Synced, x.Oldest, x.More = maps.Clone(x.Peers), maps.Clone(x.Synced), maps.Clone(x.Oldest), maps.Clone(x.More)
+	return x
+}
+
 // Engine is one account's chat.
 type Engine struct {
 	me      string
@@ -205,7 +212,7 @@ func (e *Engine) messages(room string) (map[string]*Message, error) {
 }
 
 // write runs f under mu, saves what it says changed, and reports it. When saving fails, the
-// changes in memory are dropped so that memory never runs ahead of the disk.
+// changes in memory, the index included, are dropped so that memory never runs ahead of the disk.
 // ponytail: a room is saved whole; split it by month if rooms of 100k messages turn up.
 func (e *Engine) write(room string, f func(msgs map[string]*Message) (index, messages bool)) error {
 	e.mu.Lock()
@@ -220,6 +227,7 @@ func (e *Engine) write(room string, f func(msgs map[string]*Message) (index, mes
 	}
 	var idx, changed bool
 	if err == nil {
+		was := e.idx.clone()
 		idx, changed = f(msgs)
 		if changed {
 			err = e.put(roomName(room), msgs)
@@ -227,8 +235,11 @@ func (e *Engine) write(room string, f func(msgs map[string]*Message) (index, mes
 		if idx && err == nil {
 			err = e.put(indexName, e.idx)
 		}
-		if err != nil && changed {
-			delete(e.rooms, room)
+		if err != nil {
+			e.idx = was // a sync point must not pass messages that were never saved
+			if changed {
+				delete(e.rooms, room)
+			}
 		}
 	}
 	e.mu.Unlock()
