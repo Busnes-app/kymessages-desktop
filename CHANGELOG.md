@@ -12,7 +12,8 @@ First native version for Linux desktops and phones.
 - Messages from a device that was removed stay readable and are shown as unverified.
 - An edit never gives way to an older version, and saving over a message that changed meanwhile asks first.
 - Search on the device, and notifications without names or text.
-- Two brands from one source: Krotri Chat (default) and KyMessages.
+- Two apps from one source: Krotri Chat (`com.krotri.chat`, the default) and KyMessages
+  (`com.kysecurity.chat`). They can be installed side by side and share nothing.
 - Both sign in to a self-hosted KyMessages server with a password, a second step or a pairing code.
   In Krotri Chat this is "Use a self-hosted server", which refuses `krotri.app` addresses.
 - The chat list and Settings show which server the account is on.

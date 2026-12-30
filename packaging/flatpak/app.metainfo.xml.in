@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- A template: packaging/brand/brand.cmake fills in the brand's names. -->
+<!-- A template: packaging/brand/brand.cmake fills in the app's ID and names. -->
 <component type="desktop-application">
-  <id>com.kysecurity.chat</id>
+  <id>@KY_APP_ID@</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
 
   <name>@KY_BRAND_NAME@</name>
   <summary>End-to-end encrypted chat for desktops and phones</summary>
 
-  <developer id="com.kysecurity">
+  <developer id="@KY_APP_VENDOR@">
     <name>@KY_BRAND_OPERATOR@</name>
   </developer>
 
@@ -27,7 +27,7 @@
     <p>@KY_BRAND_ACCOUNTS@</p>
   </description>
 
-  <launchable type="desktop-id">com.kysecurity.chat.desktop</launchable>
+  <launchable type="desktop-id">@KY_APP_ID@.desktop</launchable>
   <url type="homepage">https://github.com/Busnes-app/kymessages-desktop</url>
   <url type="bugtracker">https://github.com/Busnes-app/kymessages-desktop/issues</url>
 

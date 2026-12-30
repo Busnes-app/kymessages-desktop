@@ -25,7 +25,7 @@ public:
     explicit Ui(QSize size = {1280, 800})
     {
         prepareEngine(engine);
-        engine.loadFromModule("com.kysecurity.chat", "Main");
+        engine.loadFromModule("ChatUi", "Main");
         if (engine.rootObjects().isEmpty())
             qFatal("Main.qml did not load");
         window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());

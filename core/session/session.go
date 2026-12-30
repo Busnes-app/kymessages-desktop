@@ -23,6 +23,7 @@ import (
 
 // Config is what the UI starts the app with.
 type Config struct {
+	AppID      string `json:"app_id"` // names its secret in the Secret Service
 	AppName    string `json:"app_name"`
 	DataDir    string `json:"data_dir"`
 	DeviceName string `json:"device_name"`
@@ -101,7 +102,7 @@ type work struct {
 // New makes a signed-out app. emit is called from any goroutine.
 func New(cfg Config, emit func(event string, data any)) *App {
 	if cfg.Vault == nil {
-		cfg.Vault = SecretService{}
+		cfg.Vault = SecretService{Service: cfg.AppID}
 	}
 	if cfg.DeviceName = strings.TrimSpace(cfg.DeviceName); cfg.DeviceName == "" {
 		cfg.DeviceName = "Linux"

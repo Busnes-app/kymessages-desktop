@@ -49,7 +49,7 @@ func send(id int64, v any) {
 //export ky_start
 func ky_start(config *C.char, callback C.ky_callback, ctx unsafe.Pointer) C.int {
 	var cfg session.Config
-	if json.Unmarshal([]byte(C.GoString(config)), &cfg) != nil || cfg.DataDir == "" {
+	if json.Unmarshal([]byte(C.GoString(config)), &cfg) != nil || cfg.AppID == "" || cfg.DataDir == "" {
 		return -1
 	}
 	mu.Lock()
