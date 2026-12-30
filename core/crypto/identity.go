@@ -384,6 +384,7 @@ func (e *Engine) take(st *State, id *Identity) {
 	}
 	st.Identity = id
 	st.Trust.Pins[e.userID] = id.Fingerprint
+	delete(st.Trust.Pending, e.userID)
 }
 
 // Restore verifies this device with the recovery key and restores the key backup. It returns how
