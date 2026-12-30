@@ -513,3 +513,39 @@ func TestDirectMessagePinIsTakenOnce(t *testing.T) {
 		}
 	}
 }
+
+// full refuses to save room caches while on, like a full disk.
+type full struct {
+	store.KV
+	on bool
+}
+
+func (f *full) Put(name string, data []byte) error {
+	if f.on && strings.HasPrefix(name, "room:") {
+		return errors.New("no space left on device")
+	}
+	return f.KV.Put(name, data)
+}
+
+// A sync whose messages could not be saved does not move the sync point, so the next one fetches
+// them again.
+func TestAFailedSaveDoesNotSkipMessages(t *testing.T) {
+	w := newWorld(t)
+	alice := w.open("alice", store.NewMemory())
+	kv := &full{KV: store.NewMemory()}
+	bob := w.open("bob", kv)
+	r, err := alice.OpenDM("bob")
+	ok(t, err)
+	ok(t, bob.SyncRooms())
+	send(t, alice, r.ID, "one")
+	ok(t, bob.Sync(r.ID))
+	send(t, alice, r.ID, "two")
+	kv.on = true
+	if err := bob.Sync(r.ID); err == nil {
+		t.Fatal("a sync that saved nothing succeeded")
+	}
+	kv.on = false
+	send(t, alice, r.ID, "three")
+	ok(t, bob.Sync(r.ID))
+	expect(t, bob, r.ID, "one", "two", "three")
+}
